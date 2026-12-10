@@ -1,0 +1,38 @@
+name: Build Termux Launcher
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Build debug APK
+        env:
+          TERMUX_PACKAGE_VARIANT: "apt-android-7"
+          TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: "0"
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug
+
+      - name: List APKs
+        run: |
+          ls -lh app/build/outputs/apk/debug/
+          ls app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-launcher-apk
+          path: app/build/outputs/apk/debug/*.apk
