@@ -86,6 +86,7 @@ public class HomeActivity extends Activity {
     private static final String KEY_HINT = "hint_v19";
     private static final String KEY_LIGHT = "light";
     private static final String KEY_WIDGET = "widget_on";
+    private static final String KEY_MUSICA = "musica_on";
     private static final String KEY_WTXT = "weather_txt";
     private static final String KEY_WTIME = "weather_time";
     private static final String DEFAULT_PIN = "com.anthropic.claude";
@@ -151,6 +152,7 @@ public class HomeActivity extends Activity {
     private LinearLayout startMenu;
     private LinearLayout quickPanel;
     private LinearLayout widget;
+    private LinearLayout musica;
     private TextView weatherText;
     private EditText search;
     private FrameLayout root;
@@ -162,6 +164,7 @@ public class HomeActivity extends Activity {
     private int iconIdx = 1;
     private boolean light = false;
     private boolean widgetOn = true;
+    private boolean musicaOn = false;
 
     // Interfaz v40 (se configura con tdev dock, blur, radio y fuente)
     private boolean dockFloat = true;
@@ -735,6 +738,12 @@ public class HomeActivity extends Activity {
             ed.putBoolean(KEY_WIDGET, widgetOn);
         }
 
+        v = m.get("musica");
+        if (v != null && v.length() > 0) {
+            musicaOn = !("0".equals(v) || "no".equalsIgnoreCase(v));
+            ed.putBoolean(KEY_MUSICA, musicaOn);
+        }
+
         barOverride = confColor(m.get("barra"), "barra");
         accentOverride = confColor(m.get("acento"), "acento");
 
@@ -905,6 +914,7 @@ public class HomeActivity extends Activity {
         if (iconIdx < 0 || iconIdx >= ICON_SIZES.length) iconIdx = 1;
         light = sp.getBoolean(KEY_LIGHT, false);
         widgetOn = sp.getBoolean(KEY_WIDGET, true);
+        musicaOn = sp.getBoolean(KEY_MUSICA, false);
         loadConf();
         loadUi();
         initPalette();
@@ -1085,6 +1095,59 @@ public class HomeActivity extends Activity {
         root.addView(widget, wlp);
         showWeather(false);
         applyWidget();
+
+        // ---- Widget de reproductor de YouTube ----
+        musica = new LinearLayout(this);
+        musica.setOrientation(LinearLayout.HORIZONTAL);
+        musica.setGravity(Gravity.CENTER_VERTICAL);
+        musica.setPadding(dp(16), dp(10), dp(16), dp(10));
+        GradientDrawable mBg = new GradientDrawable();
+        mBg.setColor(cWidgetBg);
+        mBg.setCornerRadius(rM());
+        musica.setBackground(mBg);
+        int mText = light ? Color.parseColor("#1B1B1B") : Color.WHITE;
+        int mSub = light ? Color.parseColor("#444444") : Color.parseColor("#DDDDDD");
+
+        ImageView playBtn = new ImageView(this);
+        playBtn.setImageResource(android.R.drawable.ic_media_play);
+        playBtn.setColorFilter(mText);
+        playBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        musica.addView(playBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        LinearLayout mLeft = new LinearLayout(this);
+        mLeft.setOrientation(LinearLayout.VERTICAL);
+        TextView mTitle = new TextView(this);
+        mTitle.setText("YouTube");
+        mTitle.setTextSize(fs(15));
+        mTitle.setTextColor(mText);
+        mTitle.setSingleLine(true);
+        mTitle.setEllipsize(TextUtils.TruncateAt.END);
+        mLeft.addView(mTitle);
+        TextView mSubtitle = new TextView(this);
+        mSubtitle.setText("Toca para reproducir");
+        mSubtitle.setTextSize(fs(12));
+        mSubtitle.setTextColor(mSub);
+        mLeft.addView(mSubtitle);
+        musica.addView(mLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        musica.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideStart();
+                Intent yt = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"));
+                yt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(yt);
+            }
+        });
+
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP);
+        mlp.leftMargin = dp(10);
+        mlp.rightMargin = dp(10);
+        mlp.topMargin = widgetOn ? dp(128) : dp(10);
+        root.addView(musica, mlp);
+        applyMusica();
 
         // ---- Menu Inicio ----
         startMenu = new LinearLayout(this);
@@ -1710,6 +1773,10 @@ public class HomeActivity extends Activity {
         desktop.setLayoutParams(desktopLp);
     }
 
+    private void applyMusica() {
+        musica.setVisibility(musicaOn ? View.VISIBLE : View.GONE);
+    }
+
     // ------------------------------------------------------------------
     // Estado del sistema: bateria, red y clima
     // ------------------------------------------------------------------
@@ -2004,6 +2071,7 @@ public class HomeActivity extends Activity {
                 "Tamaño de iconos: " + ICON_NAMES[iconIdx],
                 light ? "Cambiar a modo oscuro" : "Cambiar a modo claro",
                 widgetOn ? "Ocultar widget de reloj y clima" : "Mostrar widget de reloj y clima",
+                musicaOn ? "Ocultar reproductor de YouTube" : "Mostrar reproductor de YouTube",
                 "Nueva carpeta",
                 "Atajos de teclado",
                 "Activar Teclado Dev",
@@ -2040,6 +2108,11 @@ public class HomeActivity extends Activity {
                             applyWidget();
                             fetchWeather(false);
                         } else if (which == 4) {
+                            musicaOn = !musicaOn;
+                            prefs().edit().putBoolean(KEY_MUSICA, musicaOn).apply();
+                            confSet("musica", musicaOn ? "1" : "0");
+                            applyMusica();
+                        } else if (which == 5) {
                             promptText("Nueva carpeta", "Carpeta", new TextCb() {
                                 @Override
                                 public void done(String s) {
