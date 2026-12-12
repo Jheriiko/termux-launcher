@@ -1332,8 +1332,16 @@ public class HomeActivity extends Activity {
         clockCol.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
 
         TextClock time = new TextClock(this);
-        time.setFormat24Hour("HH:mm");
-        time.setFormat12Hour("h:mm a");
+        String rf = confRaw("reloj_formato", "");
+        int colon = rf.lastIndexOf(':');
+        String fmt = colon > 0 ? rf.substring(colon + 1) : "24";
+        if ("12".equals(fmt)) {
+            time.setFormat24Hour("h:mm a");
+            time.setFormat12Hour("h:mm a");
+        } else {
+            time.setFormat24Hour("HH:mm");
+            time.setFormat12Hour("HH:mm");
+        }
         time.setTextSize(fs(12));
         time.setTextColor(cText);
         clockCol.addView(time, rightLp());
