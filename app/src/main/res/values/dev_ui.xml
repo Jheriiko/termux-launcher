@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Valores de diseño del launcher (v40). Se pueden cambiar aquí o con tdev radio / tdev fuente. -->
+    <dimen name="dev_radius_s">8dp</dimen>
+    <dimen name="dev_radius_m">14dp</dimen>
+    <dimen name="dev_radius_l">22dp</dimen>
+    <dimen name="dev_text_min">12sp</dimen>
+</resources>

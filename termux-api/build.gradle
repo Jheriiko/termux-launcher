@@ -1,0 +1,26 @@
+apply plugin: 'com.android.library'
+
+android {
+    compileSdkVersion 34
+    defaultConfig {
+        minSdkVersion 24
+        targetSdkVersion project.properties.targetSdkVersion.toInteger()
+    }
+    compileOptions {
+        coreLibraryDesugaringEnabled true
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:1.1.5"
+    implementation "androidx.annotation:annotation:1.3.0"
+    implementation "androidx.appcompat:appcompat:1.3.1"
+    implementation "androidx.core:core:1.6.0"
+    implementation "androidx.biometric:biometric:1.1.0"
+    implementation "androidx.documentfile:documentfile:1.0.1"
+    implementation "androidx.media:media:1.4.3"
+    implementation "com.google.android.material:material:1.4.0"
+    implementation project(":termux-shared")
+}
