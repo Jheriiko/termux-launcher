@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dev_ime_label">Teclado Dev</string>
+    <string name="dev_a11y_label">Termux Dev</string>
+    <string name="dev_a11y_desc">Ejecuta acciones, lee la pantalla de Termux y guarda en este teléfono el texto de las notificaciones (con los códigos ocultos). El asistente IA puede leer ese registro.</string>
+</resources>
