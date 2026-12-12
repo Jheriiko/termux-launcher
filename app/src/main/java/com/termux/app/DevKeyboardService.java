@@ -59,7 +59,11 @@ public class DevKeyboardService extends InputMethodService {
     private long lastShift = 0;
     private boolean ctrl = false;
     private boolean alt = false;
+    private boolean ctrlLocked = false;
+    private boolean altLocked = false;
     private int repeatCode = 0;
+    private java.util.List<String> bashCommands = new java.util.ArrayList<>();
+    private long bashCommandsLoaded = 0;
 
     // Configuracion (se lee de ~/.termux-dev/teclado.conf)
     private boolean vibrate = true;
@@ -738,21 +742,7 @@ public class DevKeyboardService extends InputMethodService {
         LinearLayout r = newRow(44);
         r.addView(specialKey("\u21e7", 1.5f, shift > 0 ? cAccent : cSpecial,
                 shift > 0 ? Color.WHITE : cText, 18f, new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        tap(v);
-                        long now = SystemClock.uptimeMillis();
-                        if (shift == 2) {
-                            shift = 0;
-                        } else if (now - lastShift < 400) {
-                            shift = 2;
-                        } else {
-                            shift = shift == 0 ? 1 : 0;
-                        }
-                        lastShift = now;
-                        render();
-                    }
-                }));
+                    @Override public void onClick(View v) { tap(v); handleStickyKey("Shift", new boolean[]{false}, new boolean[]{shift>0}, v); shift = shift==2?0:(shift==0?1:2); render(); } }));
         for (int i = 0; i < L3.length; i++) {
             String k = L3[i];
             String shown = shift > 0 ? k.toUpperCase(Locale.getDefault()) : k;
@@ -782,6 +772,16 @@ public class DevKeyboardService extends InputMethodService {
                         render();
                     }
                 }));
+        // Ctrl key with sticky
+        r.addView(specialKey("Ctrl", 1.5f, (ctrl || ctrlLocked) ? cAccent : cSpecial,
+                (ctrl || ctrlLocked) ? Color.WHITE : cText, 14f,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { tap(v); handleStickyKey("Ctrl", new boolean[]{ctrlLocked}, new boolean[]{ctrl}, v); ctrl = !ctrl; ctrlLocked = false; render(); } }));
+        // Alt key with sticky
+        r.addView(specialKey("Alt", 1.5f, (alt || altLocked) ? cAccent : cSpecial,
+                (alt || altLocked) ? Color.WHITE : cText, 14f,
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { tap(v); handleStickyKey("Alt", new boolean[]{altLocked}, new boolean[]{alt}, v); alt = !alt; altLocked = false; render(); } }));
         r.addView(textKey(",", 1f, cKey, 17f));
         boolean dictado = !"0".equals(kbProp("dictado", "1"));
         micView = null;
@@ -1093,6 +1093,13 @@ public class DevKeyboardService extends InputMethodService {
             addChip(line, line.substring(t.length()), false);
             if (++shown >= 10) break;
         }
+        // Autocompletado bash: solo si estamos al inicio de línea o después de espacio
+        if (t.trim().isEmpty() || t.endsWith(" ")) {
+            for (String cmd : bashSuggestions(tok)) {
+                addChip(cmd, cmd.substring(tok.length()) + " ", false);
+                if (++shown >= 14) break;
+            }
+        }
         for (String[] fv : readFavs()) {
             if (fv[1].startsWith(t) && fv[1].length() > t.length()) {
                 addChip(fv[0], fv[1].substring(t.length()), false);
@@ -1132,6 +1139,89 @@ public class DevKeyboardService extends InputMethodService {
         } catch (Exception e) {
             // sin historial
         }
+    }
+
+    /** Carga comandos bash desde PATH, aliases y builtins. Cache 5 min. */
+    private void loadBashCommands() {
+        long now = System.currentTimeMillis();
+        if (!bashCommands.isEmpty() && now - bashCommandsLoaded < 300000) return;
+        bashCommands.clear();
+        try {
+            // Builtins comunes
+            String[] builtins = {"cd", "ls", "cp", "mv", "rm", "mkdir", "rmdir", "cat", "grep", "find",
+                "git", "pkg", "apt", "python", "python3", "node", "npm", "curl", "wget",
+                "ssh", "scp", "rsync", "tar", "gzip", "gunzip", "unzip", "vim", "nano",
+                "htop", "ps", "kill", "df", "du", "free", "ping", "ip", "chmod", "chown",
+                "sudo", "su", "exit", "clear", "history", "alias", "unalias", "export",
+                "source", ".", "bg", "fg", "jobs", "nohup", "screen", "tmux", "man",
+                "which", "whereis", "type", "help", "echo", "printf", "read", "printf"};
+            for (String b : builtins) bashCommands.add(b);
+            // PATH
+            String path = System.getenv("PATH");
+            if (path != null) {
+                for (String dir : path.split(":")) {
+                    File d = new File(dir);
+                    if (d.isDirectory()) {
+                        String[] files = d.list();
+                        if (files != null) {
+                            for (String f : files) {
+                                if (f.matches("^[a-zA-Z0-9_.-]+$")) bashCommands.add(f);
+                            }
+                        }
+                    }
+                }
+            }
+            // Aliases de ~/.bashrc
+            File bashrc = new File(System.getenv("HOME") + "/.bashrc");
+            if (bashrc.exists()) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(bashrc), "UTF-8"));
+                String line;
+                while ((line = br.readLine()) != null) {
+                    line = line.trim();
+                    if (line.startsWith("alias ")) {
+                        int eq = line.indexOf('=');
+                        if (eq > 6) {
+                            String alias = line.substring(6, eq).trim();
+                            if (alias.matches("^[a-zA-Z0-9_.-]+$")) bashCommands.add(alias);
+                        }
+                    }
+                }
+                br.close();
+            }
+            bashCommandsLoaded = now;
+        } catch (Exception e) {
+            // silencioso
+        }
+    }
+
+    /** Devuelve sugerencias de comandos bash que empiezan por prefix. */
+    private java.util.List<String> bashSuggestions(String prefix) {
+        loadBashCommands();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        String low = prefix.toLowerCase(Locale.ROOT);
+        for (String cmd : bashCommands) {
+            if (cmd.toLowerCase(Locale.ROOT).startsWith(low)) {
+                out.add(cmd);
+                if (out.size() >= 8) break;
+            }
+        }
+        return out;
+    }
+
+    /** Maneja sticky keys: doble toque en Ctrl/Alt/Shift los bloquea. */
+    private void handleStickyKey(String keyName, boolean[] locked, boolean[] active, View keyView) {
+        long now = SystemClock.uptimeMillis();
+        if (locked[0]) {
+            locked[0] = false;
+            active[0] = false;
+        } else if (now - lastShift < 400) { // reuso lastShift como timestamp genérico
+            locked[0] = true;
+            active[0] = true;
+        } else {
+            active[0] = !active[0];
+        }
+        lastShift = now;
+        render();
     }
 
     /** Prueba de conexion con la accesibilidad (etapa 1: solo informa). */
