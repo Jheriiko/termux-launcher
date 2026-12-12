@@ -165,6 +165,33 @@ public class HomeActivity extends Activity {
     private volatile String appsSig = "";
     private boolean weatherBusy = false;
     private Tile dragTile = null;
+    private ImageView wallView = null;
+    private boolean turnedOut = false;
+
+    private final Runnable rebuildTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!editing && tilesBox != null) buildTiles(false);
+        }
+    };
+
+    private final Runnable notifRefresh = new Runnable() {
+        @Override
+        public void run() {
+            handler.removeCallbacks(rebuildTask);
+            handler.postDelayed(rebuildTask, 400);
+        }
+    };
+
+    private final Runnable turnstileGuard = new Runnable() {
+        @Override
+        public void run() {
+            if (turnedOut && hasWindowFocus()) {
+                turnedOut = false;
+                turnstileIn();
+            }
+        }
+    };
 
     // ------------------------------------------------------------------
     // Utilidades
@@ -375,7 +402,7 @@ public class HomeActivity extends Activity {
         super.onCreate(savedInstanceState);
         try {
             FileOutputStream o = new FileOutputStream(new File(devDir(), "launcher-version"));
-            o.write("v45 lumia\n".getBytes("UTF-8"));
+            o.write("v46 lumia\n".getBytes("UTF-8"));
             o.close();
         } catch (Exception e) {
             // nada
@@ -417,6 +444,11 @@ public class HomeActivity extends Activity {
 
     @Override
     protected void onResume() {
+        LumiaNotifService.addListener(notifRefresh);
+        if (turnedOut) {
+            turnedOut = false;
+            turnstileIn();
+        }
         super.onResume();
         if (checkDev()) return;
         loadApps();
@@ -429,6 +461,7 @@ public class HomeActivity extends Activity {
 
     @Override
     protected void onPause() {
+        LumiaNotifService.removeListener(notifRefresh);
         super.onPause();
         handler.removeCallbacks(ticker);
         handler.removeCallbacks(flipTicker);
@@ -491,7 +524,14 @@ public class HomeActivity extends Activity {
         if (wallImage.length() > 0) {
             Drawable d = loadWallImage();
             if (d != null) {
-                root.setBackground(d);
+                root.setBackgroundColor(bg);
+                wallView = new ImageView(this);
+                wallView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                wallView.setImageDrawable(d);
+                wallView.setScaleX(1.12f);
+                wallView.setScaleY(1.12f);
+                root.addView(wallView, 0, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 return;
             }
         }
@@ -566,6 +606,13 @@ public class HomeActivity extends Activity {
         startScroll = new ScrollView(this);
         startScroll.setVerticalScrollBarEnabled(false);
         startScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        startScroll.getViewTreeObserver().addOnScrollChangedListener(
+                new android.view.ViewTreeObserver.OnScrollChangedListener() {
+                    @Override
+                    public void onScrollChanged() {
+                        if (wallView != null) wallView.setTranslationY(-startScroll.getScrollY() * 0.10f);
+                    }
+                });
         tilesBox = new FrameLayout(this);
         startScroll.addView(tilesBox, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(600)));
@@ -825,6 +872,11 @@ public class HomeActivity extends Activity {
         if (id.equals("__clock__")) return new String[]{"reloj", ""};
         if (id.equals("__weather__")) return new String[]{"clima", ""};
         if (id.equals("__battery__")) return new String[]{"batería", ""};
+        if (id.equals("__center__")) return new String[]{"actividades", "\uD83D\uDD14"};
+        if (id.equals("__lock__")) return new String[]{"bloqueo", "\uD83D\uDD12"};
+        if (id.equals("__contacts__")) return new String[]{"contactos", "\uD83D\uDC64"};
+        if (id.equals("__photos__")) return new String[]{"fotos", "\uD83D\uDDBC"};
+        if (id.equals("__music__")) return new String[]{"música", "\uD83C\uDFB5"};
         return null;
     }
 
@@ -948,7 +1000,7 @@ public class HomeActivity extends Activity {
         f.setBackgroundColor(tileColor());
         f.setTag(t);
         f.setCameraDistance(8000f * getResources().getDisplayMetrics().density);
-        f.addView(frontFace(t, w, h));
+        f.addView(withBadge(frontFace(t, w, h), t));
         View back = (t.size > 0 && !t.id.equals("__clock__") && !t.id.equals("__weather__")
                 && !t.id.equals("__battery__")) ? backFace(t) : null;
         if (back != null) {
@@ -982,9 +1034,12 @@ public class HomeActivity extends Activity {
                 if (editing) return false;
                 int a = ev.getActionMasked();
                 if (a == MotionEvent.ACTION_DOWN) {
-                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).start();
+                    float nx = (ev.getX() / Math.max(1, v.getWidth())) - 0.5f;
+                    float ny = (ev.getY() / Math.max(1, v.getHeight())) - 0.5f;
+                    v.animate().scaleX(0.95f).scaleY(0.95f).rotationY(nx * 24f).rotationX(-ny * 24f)
+                            .setDuration(90).start();
                 } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+                    v.animate().scaleX(1f).scaleY(1f).rotationY(0f).rotationX(0f).setDuration(140).start();
                 }
                 return false;
             }
@@ -1095,7 +1150,9 @@ public class HomeActivity extends Activity {
 
     private View backFace(Tile t) {
         TextView tv = new TextView(this);
-        tv.setText(labelOf(t));
+        tv.setText(backText(t));
+        tv.setMaxLines(4);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(t.size == 2 ? 26 : 19);
         tv.setTypeface(thin());
@@ -1207,6 +1264,11 @@ public class HomeActivity extends Activity {
         else if (id.equals("__auto__")) openActivity(AutoReplyActivity.class, "la autorespuesta");
         else if (id.equals("__files__")) openActivity(FileManagerActivity.class, "el gestor de archivos");
         else if (id.equals("__clock__")) openSystem("android.intent.action.SHOW_ALARMS");
+        else if (id.equals("__center__")) openActivity(ActivityCenterActivity.class, "el centro de actividades");
+        else if (id.equals("__lock__")) openActivity(LockActivity.class, "la pantalla de bloqueo");
+        else if (id.equals("__contacts__")) openHub("contactos");
+        else if (id.equals("__photos__")) openHub("fotos");
+        else if (id.equals("__music__")) openHub("musica");
         else if (id.equals("__battery__")) openSystem(Intent.ACTION_POWER_USAGE_SUMMARY);
         else if (id.equals("__weather__")) {
             toast("Actualizando clima\u2026");
@@ -1620,6 +1682,11 @@ public class HomeActivity extends Activity {
     }
 
     private void launch(String pkg) {
+        if (page == 0 && !editing && getPackageManager().getLaunchIntentForPackage(pkg) != null) turnstileOut();
+        launch2(pkg);
+    }
+
+    private void launch2(String pkg) {
         Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
         if (i == null) {
             toast("No se puede abrir esa app");
@@ -1631,6 +1698,117 @@ public class HomeActivity extends Activity {
         } catch (Exception e) {
             toast("No se puede abrir esa app");
         }
+    }
+
+    private View withBadge(View face, Tile t) {
+        if (editing) return face;
+        int n = 0;
+        LumiaNotifService.Item last = null;
+        if (t.id.equals("__center__")) {
+            n = LumiaNotifService.totalCount();
+        } else if (!t.id.startsWith("__")) {
+            n = LumiaNotifService.count(t.id);
+            last = LumiaNotifService.last(t.id);
+        }
+        if (n <= 0) return face;
+        FrameLayout fl = new FrameLayout(this);
+        fl.addView(face, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView b = new TextView(this);
+        b.setText(String.valueOf(n > 99 ? 99 : n));
+        b.setTextColor(Color.WHITE);
+        b.setTypeface(thin());
+        b.setTextSize(t.size == 0 ? 13 : 24);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(7), 0, dp(7), 0);
+        b.setBackgroundColor(0x77000000);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        blp.topMargin = dp(4);
+        blp.rightMargin = dp(4);
+        fl.addView(b, blp);
+        if (t.size == 2 && last != null) {
+            String body = last.title.length() > 0 ? last.title : "";
+            if (last.text.length() > 0) body = body.length() > 0 ? body + "\n" + last.text : last.text;
+            if (body.length() > 0) {
+                TextView m = new TextView(this);
+                m.setText(body);
+                m.setTextColor(Color.WHITE);
+                m.setTextSize(13);
+                m.setMaxLines(2);
+                m.setEllipsize(TextUtils.TruncateAt.END);
+                FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.START);
+                mlp.leftMargin = dp(10);
+                mlp.topMargin = dp(8);
+                mlp.rightMargin = dp(56);
+                fl.addView(m, mlp);
+            }
+        }
+        return fl;
+    }
+
+    private String backText(Tile t) {
+        if (!t.id.startsWith("__")) {
+            LumiaNotifService.Item it = LumiaNotifService.last(t.id);
+            if (it != null) {
+                String s = it.title.length() > 0 ? it.title : labelOf(t);
+                if (it.text.length() > 0) s = s + "\n" + it.text;
+                return s;
+            }
+        }
+        return labelOf(t);
+    }
+
+    private void openHub(String which) {
+        try {
+            Intent i = new Intent(this, HubActivity.class);
+            i.putExtra("hub", which);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("No se pudo abrir");
+        }
+    }
+
+    private void pinHubs() {
+        String[] ids = {"__center__", "__contacts__", "__photos__", "__music__", "__lock__"};
+        int[] sz = {1, 1, 1, 1, 0};
+        boolean ch = false;
+        for (int i = 0; i < ids.length; i++) {
+            if (findTile(ids[i]) == null) {
+                tiles.add(new Tile(ids[i], sz[i]));
+                ch = true;
+            }
+        }
+        if (ch) {
+            saveTiles();
+            buildTiles(true);
+            toast("Hubs anclados a Inicio");
+        } else {
+            toast("Ya están en Inicio");
+        }
+    }
+
+    private void turnstileOut() {
+        if (page != 0 || startScroll == null) return;
+        turnedOut = true;
+        startScroll.setCameraDistance(8000f * getResources().getDisplayMetrics().density);
+        startScroll.setPivotX(0f);
+        startScroll.setPivotY(startScroll.getHeight() / 2f);
+        startScroll.animate().rotationY(-65f).alpha(0f).setDuration(170).start();
+        handler.removeCallbacks(turnstileGuard);
+        handler.postDelayed(turnstileGuard, 1200);
+    }
+
+    private void turnstileIn() {
+        if (page != 0 || startScroll == null) return;
+        startScroll.setPivotX(0f);
+        startScroll.setPivotY(startScroll.getHeight() / 2f);
+        startScroll.setRotationY(55f);
+        startScroll.setAlpha(0f);
+        startScroll.animate().rotationY(0f).alpha(1f).setDuration(260).start();
     }
 
     private void openTerminal() {
@@ -1731,7 +1909,7 @@ public class HomeActivity extends Activity {
                 showCustomizeMenu();
             }
         });
-        l.add("asistente ia");
+        l.add("cortana · asistente ia");
         a.add(new Runnable() {
             @Override
             public void run() {
@@ -1759,6 +1937,55 @@ public class HomeActivity extends Activity {
                 openTerminal();
             }
         });
+        l.add("centro de actividades");
+        a.add(new Runnable() {
+            @Override
+            public void run() {
+                openActivity(ActivityCenterActivity.class, "el centro de actividades");
+            }
+        });
+        l.add("pantalla de bloqueo");
+        a.add(new Runnable() {
+            @Override
+            public void run() {
+                openActivity(LockActivity.class, "la pantalla de bloqueo");
+            }
+        });
+        l.add("contactos");
+        a.add(new Runnable() {
+            @Override
+            public void run() {
+                openHub("contactos");
+            }
+        });
+        l.add("fotos");
+        a.add(new Runnable() {
+            @Override
+            public void run() {
+                openHub("fotos");
+            }
+        });
+        l.add("música");
+        a.add(new Runnable() {
+            @Override
+            public void run() {
+                openHub("musica");
+            }
+        });
+        l.add("anclar hubs a inicio");
+        a.add(new Runnable() {
+            @Override
+            public void run() {
+                pinHubs();
+            }
+        });
+        l.add("activar contadores de mosaicos");
+        a.add(new Runnable() {
+            @Override
+            public void run() {
+                openSystem("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+            }
+        });
         l.add("ajustes del teléfono");
         a.add(new Runnable() {
             @Override
@@ -1770,7 +1997,7 @@ public class HomeActivity extends Activity {
         a.add(new Runnable() {
             @Override
             public void run() {
-                newBuilder().setTitle("Escritorio Lumia v45")
+                newBuilder().setTitle("Escritorio Lumia v46")
                         .setMessage("Mosaicos vivos, lista de aplicaciones con letras y color de énfasis.\n\n"
                                 + "Mantén pulsado un mosaico para editar Inicio: arrastra para reordenar, \u2194 cambia el tamaño, \u2715 lo quita.\n"
                                 + "Desliza a la izquierda para ver las aplicaciones; toca una letra para saltar.\n\n"
