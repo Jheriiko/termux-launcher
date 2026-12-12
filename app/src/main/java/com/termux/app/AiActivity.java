@@ -482,6 +482,17 @@ public class AiActivity extends Activity {
                 out.write(o.toString().getBytes("UTF-8"));
                 out.close();
                 tmp.renameTo(new File(devDir(), "ia_historial.json"));
+                // También guardar en almacenamiento compartido (persistente)
+                try {
+                    File shared = sharedHistoryFile();
+                    File tmp = new File(shared.getParentFile(), shared.getName() + ".tmp");
+                    FileOutputStream out = new FileOutputStream(tmp);
+                    out.write(o.toString().getBytes("UTF-8"));
+                    out.close();
+                    tmp.renameTo(shared);
+                } catch (Exception e) {
+                    // silencioso
+                }
             } catch (Exception e) {
                 // no interrumpir el chat
             }
@@ -492,6 +503,29 @@ public class AiActivity extends Activity {
         synchronized (STATE_LOCK) {
             try {
                 File f = new File(devDir(), "ia_historial.json");
+                // Si no existe local, intentar cargar desde almacenamiento compartido
+                if (!f.exists()) {
+                    File shared = sharedHistoryFile();
+                    if (shared.exists()) {
+                        JSONObject o = new JSONObject(readAll(new FileInputStream(shared)));
+                        synchronized (MSGS) {
+                            if (!MSGS.isEmpty() || !HIST.isEmpty()) return;
+                            JSONArray m = o.getJSONArray("msgs");
+                            for (int i = 0; i < m.length(); i++) {
+                                JSONArray x = m.getJSONArray(i);
+                                MSGS.add(new String[]{x.getString(0), x.getString(1)});
+                            }
+                            JSONArray h = o.getJSONArray("hist");
+                            for (int i = 0; i < h.length(); i++) {
+                                JSONArray x = h.getJSONArray(i);
+                                HIST.add(new String[]{x.getString(0), x.getString(1)});
+                            }
+                        }
+                        // Copiar a local para futuras cargas rápidas
+                        saveState();
+                        return;
+                    }
+                }
                 if (running || !f.exists()) return;
                 synchronized (MSGS) {
                     if (!MSGS.isEmpty() || !HIST.isEmpty()) return;
@@ -765,6 +799,13 @@ public class AiActivity extends Activity {
         File d = new File(new File(getFilesDir(), "home"), ".termux-dev");
         if (!d.exists()) d.mkdirs();
         return d;
+    }
+
+    /** Archivo de historial en almacenamiento compartido (sobrevive a reinstalaciones). */
+    private File sharedHistoryFile() {
+        File downloads = new File(System.getenv("HOME"), "storage/shared/Download");
+        if (!downloads.exists()) downloads.mkdirs();
+        return new File(downloads, "termux-chat-history.json");
     }
 
     /** Prompt del sistema: ~/.termux-dev/ia_prompt.txt si existe; si no, el de fabrica. */
