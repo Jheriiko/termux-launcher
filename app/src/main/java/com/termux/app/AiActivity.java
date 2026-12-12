@@ -485,11 +485,11 @@ public class AiActivity extends Activity {
                 // También guardar en almacenamiento compartido (persistente)
                 try {
                     File shared = sharedHistoryFile();
-                    File tmp = new File(shared.getParentFile(), shared.getName() + ".tmp");
-                    FileOutputStream out = new FileOutputStream(tmp);
-                    out.write(o.toString().getBytes("UTF-8"));
-                    out.close();
-                    tmp.renameTo(shared);
+                    File tmp2 = new File(shared.getParentFile(), shared.getName() + ".tmp");
+                    FileOutputStream out2 = new FileOutputStream(tmp2);
+                    out2.write(o.toString().getBytes("UTF-8"));
+                    out2.close();
+                    tmp2.renameTo(shared);
                 } catch (Exception e) {
                     // silencioso
                 }
