@@ -149,6 +149,8 @@ public class AiActivity extends Activity {
     private ScrollView scroll;
     private EditText input;
     private TextView btnSend;
+    private TextView btnStop;
+    private static volatile AiActivity front;
     private TextView statusView;
     private Dialog pending;
     private volatile Process current;
@@ -195,6 +197,7 @@ public class AiActivity extends Activity {
         } else {
             logView.setText(LOG.toString());
         }
+        front = this;
         refreshStatus();
         updateButtons();
         handleIntent(getIntent());
@@ -210,6 +213,7 @@ public class AiActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        front = this;
         refreshStatus();
         updateButtons();
         scrollDown();
@@ -218,6 +222,7 @@ public class AiActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        boolean waitingConfirm = pending != null && pending.isShowing();
         if (pending != null) {
             try {
                 pending.dismiss();
@@ -225,7 +230,9 @@ public class AiActivity extends Activity {
                 // ignorar
             }
         }
-        if (isFinishing()) stopFlag = true;
+        if (front == this) front = null;
+        // La tarea sigue en segundo plano al cerrar el chat; solo se corta si esperaba una confirmacion en pantalla.
+        if (isFinishing() && waitingConfirm) stopFlag = true;
         chatStopVoice();
     }
 
@@ -314,6 +321,18 @@ public class AiActivity extends Activity {
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         glp.leftMargin = dp(8);
+        btnStop = chip("\u23F9 Detener", Color.parseColor("#C62828"), Color.WHITE);
+        btnStop.setVisibility(View.GONE);
+        btnStop.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (running) stopTask();
+            }
+        });
+        LinearLayout.LayoutParams stplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stplp.leftMargin = dp(8);
+        bar.addView(btnStop, stplp);
         bar.addView(gear, glp);
         root.addView(bar);
 
@@ -372,7 +391,6 @@ public class AiActivity extends Activity {
             public void onClick(View v) {
                 String t = input.getText().toString().trim();
                 if (t.length() == 0) {
-                    if (running) stopTask();
                     return;
                 }
                 input.setText("");
@@ -401,7 +419,9 @@ public class AiActivity extends Activity {
     }
 
     private void updateButtons() {
-        if (btnSend != null) { btnSend.setAlpha(1f); btnSend.setText(running ? "⏹ Detener" : "Enviar"); }
+        AiActivity a = front != null ? front : this;
+        if (a.btnSend != null) { a.btnSend.setAlpha(1f); a.btnSend.setText("Enviar"); }
+        if (a.btnStop != null) a.btnStop.setVisibility(running ? View.VISIBLE : View.GONE);
     }
 
     private void scrollDown() {
@@ -444,8 +464,10 @@ public class AiActivity extends Activity {
                 synchronized (LOG) {
                     all = LOG.toString();
                 }
-                logView.setText(all);
-                scrollDown();
+                AiActivity a = front;
+                if (a == null || a.logView == null) return;
+                a.logView.setText(all);
+                a.scrollDown();
             }
         });
     }
