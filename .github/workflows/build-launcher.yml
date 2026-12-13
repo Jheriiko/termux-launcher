@@ -40,6 +40,16 @@ jobs:
           while read -r p; do cp "$p" "$GITHUB_WORKSPACE/app/src/main/assets/x11/" || true; done < "$GITHUB_WORKSPACE/x11-companion-found.txt"
           ls -l "$GITHUB_WORKSPACE/app/src/main/assets/x11/"
 
+      - name: Diagnóstico X11 (librerías nativas)
+        if: always()
+        run: |
+          echo "== .so dentro del aar =="
+          unzip -l app/libs/lorie-debug.aar | grep -E 'jni/|\.so' || echo "(ninguna)"
+          echo "== libXlorie en el árbol de termux-x11 =="
+          find "$RUNNER_TEMP/x11" -name "libXlorie*" | head
+          echo "== .so en el APK final =="
+          unzip -l app/build/outputs/apk/debug/*.apk | grep -E '\.so' || echo "(ninguna)"
+
       - name: Build debug APK
         env:
           TERMUX_PACKAGE_VARIANT: "apt-android-7"
