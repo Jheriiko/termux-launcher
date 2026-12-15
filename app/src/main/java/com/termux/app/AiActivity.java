@@ -2750,9 +2750,10 @@ public class AiActivity extends Activity {
                     : "[VISIÓN] No se pudo capturar la pantalla; usa jarvis-ctl screen-read.\n");
             }
             final String logPreview = execReport.toString().trim();
+            final int stepNum = step + 1;
             runOnUiThread(new Runnable() {
                 @Override public void run() {
-                    android.widget.Toast.makeText(AiActivity.this, "⚡ Jarvis ejecutando paso " + (step + 1), android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(AiActivity.this, "⚡ Jarvis ejecutando paso " + stepNum, android.widget.Toast.LENGTH_SHORT).show();
                 }
             });
             String followPrompt = "RESULTADO REAL EN DISPOSITIVO (paso " + (step + 1) + "):\n" +
