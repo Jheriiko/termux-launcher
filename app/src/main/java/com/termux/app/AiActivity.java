@@ -294,6 +294,7 @@ public class AiActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        front = this;
         try {
             File f = new File(new File(new File(getFilesDir(), "home"), ".termux-dev"), "ia_prefill.txt");
             if (f.exists()) {
@@ -316,6 +317,8 @@ public class AiActivity extends Activity {
                 }
             }
         } catch (Exception ignored) {}
+        refreshStatus();
+        scrollDown();
     }
 
     @Override
@@ -498,15 +501,6 @@ public class AiActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleIntent(intent);
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        front = this;
-        refreshStatus();
-        updateButtons();
-        scrollDown();
     }
 
     @Override
