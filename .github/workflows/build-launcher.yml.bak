@@ -1,0 +1,104 @@
+name: Build Termux Launcher
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Cache Gradle y dependencias
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - name: Cache Android NDK y CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk
+            /usr/local/lib/android/sdk/cmake
+            ~/.android/build-cache
+          key: android-ndk-cmake-${{ runner.os }}-${{ hashFiles('.github/workflows/*.yml', '**/build.gradle*') }}
+          restore-keys: |
+            android-ndk-cmake-${{ runner.os }}-
+      - name: Accept Android SDK licenses
+        run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Cache Termux:X11 (lorie.aar)
+        id: cache-lorie
+        uses: actions/cache@v4
+        with:
+          path: "**/lorie.aar"
+          key: lorie-aar-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/*.c', '**/*.cpp', '**/*.h', '**/x11/**', '**/lorie/**') }}
+      - name: Compilar Termux:X11 (lorie.aar)
+        if: steps.cache-lorie.outputs.cache-hit != 'true'
+        run: |
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null || true
+          sudo apt-get update -y >/dev/null 2>&1 || true
+          sudo apt-get install -y meson ninja-build autoconf automake libtool pkg-config python3 cmake >/dev/null 2>&1 || true
+          git clone --recurse-submodules https://github.com/termux/termux-x11.git "$RUNNER_TEMP/x11"
+          cd "$RUNNER_TEMP/x11"
+          git checkout 1a7f6db
+          git submodule update --init --recursive
+          sed -i 's/applicationId "com.termux.x11"/applicationId "com.termux"/' lorie-app/build.gradle
+          sed -i 's/ext.targetApplicationId = "com.termux.x11"/ext.targetApplicationId = "com.termux"/' shell-loader/build.gradle
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/app/libs" "$GITHUB_WORKSPACE/app/src/main/assets/x11"
+          cp lorie/build/outputs/aar/lorie-debug.aar "$GITHUB_WORKSPACE/app/libs/lorie-debug.aar"
+          ls -l "$GITHUB_WORKSPACE/app/libs/"
+          echo "== Paquete compañero de termux-x11 (se copia a assets/x11) =="
+          find . \( -name "*.deb" -o -name "loader.apk" \) -not -path "./.git/*" | tee "$GITHUB_WORKSPACE/x11-companion-found.txt"
+          while read -r p; do cp "$p" "$GITHUB_WORKSPACE/app/src/main/assets/x11/" || true; done < "$GITHUB_WORKSPACE/x11-companion-found.txt"
+          ls -l "$GITHUB_WORKSPACE/app/src/main/assets/x11/"
+
+      - name: Diagnóstico X11 (librerías nativas)
+        if: always()
+        run: |
+          echo "== .so dentro del aar =="
+          unzip -l app/libs/lorie-debug.aar | grep -E 'jni/|\.so' || echo "(ninguna)"
+          echo "== libXlorie en el árbol de termux-x11 =="
+          find "$RUNNER_TEMP/x11" -name "libXlorie*" | head
+          echo "== .so en el APK final =="
+          unzip -l app/build/outputs/apk/debug/*.apk | grep -E '\.so' || echo "(ninguna)"
+
+      - name: Build debug APK
+        env:
+          TERMUX_PACKAGE_VARIANT: "apt-android-7"
+          TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: "0"
+        run: |
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          chmod +x ./gradlew
+          ./gradlew assembleDebug "-Pandroid.aapt2FromMavenOverride=${ANDROID_HOME}/build-tools/34.0.0/aapt2"
+
+      - name: List APKs
+        run: |
+          ls -lh app/build/outputs/apk/debug/
+          ls app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-launcher-apk
+          path: app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x11-companion
+          path: |
+            x11-companion-found.txt
+            app/src/main/assets/x11/*

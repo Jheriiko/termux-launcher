@@ -16,10 +16,36 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Cache Gradle y dependencias
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - name: Cache Android NDK y CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk
+            /usr/local/lib/android/sdk/cmake
+            ~/.android/build-cache
+          key: android-ndk-cmake-${{ runner.os }}-${{ hashFiles('.github/workflows/*.yml', '**/build.gradle*') }}
+          restore-keys: |
+            android-ndk-cmake-${{ runner.os }}-
       - name: Accept Android SDK licenses
         run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
+      - name: Cache Termux:X11 (lorie.aar)
+        id: cache-lorie
+        uses: actions/cache@v4
+        with:
+          path: "**/lorie.aar"
+          key: lorie-aar-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/*.c', '**/*.cpp', '**/*.h', '**/x11/**', '**/lorie/**') }}
       - name: Compilar Termux:X11 (lorie.aar)
+        if: steps.cache-lorie.outputs.cache-hit != 'true'
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null || true
           sudo apt-get update -y >/dev/null 2>&1 || true
