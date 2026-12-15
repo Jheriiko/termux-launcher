@@ -2751,10 +2751,11 @@ public class HomeActivity extends Activity {
         }
     }
 
-    // ---- v46: escritorio tipo iPhone ----
+    // ---- v50: escritorio vertical con deslizamiento horizontal a IA y AutoResponder ----
     private HorizontalScrollView iosPager;
-    private LinearLayout iosRow, iosDock, iosToday;
-    private int iosPage = 1;
+    private ScrollView iosMainScroll;
+    private LinearLayout iosRow, iosDock, iosToday, iosMainCol;
+    private int iosPage = 0;
     private String iosMoving;
 
     private void iosSetup() {
@@ -2766,33 +2767,38 @@ public class HomeActivity extends Activity {
         final int w = getResources().getDisplayMetrics().widthPixels;
         iosPager = new HorizontalScrollView(this) {
             private float x, y;
-            private int from;
             @Override
             public boolean dispatchTouchEvent(MotionEvent e) {
                 if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    x = e.getX(); y = e.getY(); from = iosPage;
+                    x = e.getX();
+                    y = e.getY();
                 }
                 boolean r = super.dispatchTouchEvent(e);
                 if (e.getActionMasked() == MotionEvent.ACTION_UP) {
                     float dx = e.getX() - x, dy = e.getY() - y;
-                    if (dy > dp(90) && dy > 2 * Math.abs(dx) && from < iosRow.getChildCount() - 1) {
+                    if (iosMainScroll != null && iosMainScroll.getScrollY() == 0
+                            && dy > dp(110) && dy > 2 * Math.abs(dx)) {
                         if (x < w / 3f) iosSystem(4);
                         else if (x > w * 2 / 3f) iosSystem(5);
                         else showStart();
+                    } else if (Math.abs(dx) > dp(65) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        openAi();
+                        if (dx > 0) {
+                            overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
+                        }
                     }
-                    if (Math.abs(dx) > dp(60) && Math.abs(dx) > Math.abs(dy)) from += dx < 0 ? 1 : -1;
-                    iosGo(from);
                 }
                 return r;
             }
         };
         iosPager.setHorizontalScrollBarEnabled(false);
-        iosPager.setFillViewport(false);
+        iosPager.setFillViewport(true);
         iosRow = new LinearLayout(this);
-        iosPager.addView(iosRow);
+        iosPager.addView(iosRow, new ViewGroup.LayoutParams(w, -1));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -1);
         lp.bottomMargin = dp(132);
         root.addView(iosPager, 0, lp);
+
         iosDock = new LinearLayout(this);
         GradientDrawable g = new GradientDrawable();
         g.setColor(0x55FFFFFF);
@@ -2802,13 +2808,23 @@ public class HomeActivity extends Activity {
         FrameLayout.LayoutParams d = new FrameLayout.LayoutParams(-1, dp(98), Gravity.BOTTOM);
         d.setMargins(dp(12), 0, dp(12), dp(28));
         root.addView(iosDock, 1, d);
+
         iosToday = new LinearLayout(this);
         iosToday.setOrientation(LinearLayout.VERTICAL);
-        iosToday.setPadding(dp(10), dp(10), dp(10), 0);
+        iosToday.setPadding(dp(6), dp(4), dp(6), dp(8));
         root.removeView(widget);
         root.removeView(awStrip);
         iosToday.addView(widget, new LinearLayout.LayoutParams(-1, -2));
         iosToday.addView(awStrip, new LinearLayout.LayoutParams(-1, dp(172)));
+
+        iosMainScroll = new ScrollView(this);
+        iosMainScroll.setVerticalScrollBarEnabled(false);
+        iosMainCol = new LinearLayout(this);
+        iosMainCol.setOrientation(LinearLayout.VERTICAL);
+        iosMainCol.setPadding(dp(8), dp(12), dp(8), dp(24));
+        iosMainScroll.addView(iosMainCol, new ViewGroup.LayoutParams(-1, -2));
+        iosRow.addView(iosMainScroll, new LinearLayout.LayoutParams(w, -1));
+
         iosRender();
     }
 
@@ -2819,13 +2835,15 @@ public class HomeActivity extends Activity {
     }
 
     private void iosGo(final int p) {
-        iosPage = Math.max(0, Math.min(p, iosRow.getChildCount() - 1));
-        iosPager.post(new Runnable() {
-            @Override
-            public void run() {
-                iosPager.smoothScrollTo(iosPage * getResources().getDisplayMetrics().widthPixels, 0);
-            }
-        });
+        iosPage = 0;
+        if (iosPager != null) {
+            iosPager.post(new Runnable() {
+                @Override
+                public void run() {
+                    iosPager.scrollTo(0, 0);
+                }
+            });
+        }
     }
 
     private View iosTile(final AppEntry e, boolean label) {
@@ -2910,49 +2928,35 @@ public class HomeActivity extends Activity {
     }
 
     private void iosRender() {
-        if (iosPager == null) return;
-        int w = getResources().getDisplayMetrics().widthPixels;
+        if (iosPager == null || iosMainCol == null) return;
         if (iosToday.getParent() != null) ((ViewGroup) iosToday.getParent()).removeView(iosToday);
-        iosRow.removeAllViews();
+        iosMainCol.removeAllViews();
         iosDock.removeAllViews();
-        iosRow.addView(iosToday, new LinearLayout.LayoutParams(w, -1));
+
         List<AppEntry> items = new ArrayList<AppEntry>(desk);
         for (AppEntry a : all) {
             if (!isOnDesktop(a.token) && folderOf(a.token) == null) items.add(a);
         }
-        int dock = Math.min(4, items.size());
-        items.add(dock, iosShortcut("x:ia", "IA", "\u2726", "#6B4FD8"));
-        items.add(dock + 1, iosShortcut("x:auto", "Autorespuesta", "\uD83D\uDCAC", "#1F9D55"));
-        items.add(dock + 2, iosShortcut("x:files", "Archivos", "\uD83D\uDCC1", "#D98A00"));
-        items.add(dock + 3, iosShortcut("x:custom", "Personalizar", "\u2605", "#5A6472"));
-        items.add(dock + 4, iosShortcut("x:linux", "Linux", "\uD83D\uDC27", "#3B3B3B"));
-        for (int i = 0; i < dock; i++) {
+
+        int dockApps = Math.min(3, items.size());
+        for (int i = 0; i < dockApps; i++) {
             iosDock.addView(iosTile(items.get(i), false), new LinearLayout.LayoutParams(0, -2, 1f));
         }
-        int rows = Math.max(3, (getResources().getDisplayMetrics().heightPixels - dp(220)) / dp(94));
-        for (int i = dock; i < items.size(); i += rows * 4) {
-            iosGrid(iosNewPage(w), items.subList(i, Math.min(items.size(), i + rows * 4)));
+        iosDock.addView(iosTile(iosShortcut("x:custom", "Personalizar", "\u2605", "#5A6472"), false),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+
+        iosMainCol.addView(iosToday, new LinearLayout.LayoutParams(-1, -2));
+
+        List<AppEntry> gridItems = new ArrayList<AppEntry>();
+        gridItems.add(iosShortcut("x:ia", "Asistente IA", "\u2726", "#6B4FD8"));
+        gridItems.add(iosShortcut("x:auto", "AutoResponder", "\uD83D\uDCAC", "#1F9D55"));
+        gridItems.add(iosShortcut("x:files", "Archivos", "\uD83D\uDCC1", "#D98A00"));
+        gridItems.add(iosShortcut("x:linux", "Linux", "\uD83D\uDC27", "#3B3B3B"));
+        for (int i = dockApps; i < items.size(); i++) {
+            gridItems.add(items.get(i));
         }
-        ScrollView sv = new ScrollView(this);
-        LinearLayout lib = new LinearLayout(this);
-        lib.setOrientation(LinearLayout.VERTICAL);
-        lib.setPadding(dp(8), dp(12), dp(8), dp(12));
-        sv.addView(lib);
-        String[] names = {"Sociales", "Juegos", "Multimedia", "Trabajo", "Otras"};
-        for (int c = 1; c <= 5; c++) {
-            List<AppEntry> group = new ArrayList<AppEntry>();
-            for (AppEntry a : all) if (catGroup(a.cat) == c) group.add(a);
-            if (group.isEmpty()) continue;
-            TextView h = new TextView(this);
-            h.setText(names[c - 1]);
-            h.setTextSize(fs(20f));
-            h.setTextColor(Color.WHITE);
-            h.setShadowLayer(4f, 1f, 1f, Color.BLACK);
-            lib.addView(h);
-            iosGrid(lib, group);
-        }
-        iosRow.addView(sv, new LinearLayout.LayoutParams(w, -1));
-        iosGo(iosPage);
+        iosGrid(iosMainCol, gridItems);
+        iosGo(0);
     }
 
     private void rebuildDesk() {

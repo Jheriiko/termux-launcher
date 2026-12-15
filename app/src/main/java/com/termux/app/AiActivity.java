@@ -64,6 +64,32 @@ import java.util.regex.Pattern;
  */
 public class AiActivity extends Activity {
 
+    private float swipeStartX, swipeStartY;
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+            swipeStartX = ev.getX();
+            swipeStartY = ev.getY();
+        } else if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+            float dx = ev.getX() - swipeStartX;
+            float dy = ev.getY() - swipeStartY;
+            float minSwipe = 75f * getResources().getDisplayMetrics().density;
+            if (Math.abs(dx) > minSwipe && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                if (dx < 0) {
+                    startActivity(new Intent(this, AutoReplyActivity.class));
+                    finish();
+                } else {
+                    finish();
+                    overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
+                }
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+
     private static final String[] PROVIDERS = {"openai", "gemini", "claude", "nvidia", "openrouter"};
     private static final String[] MODES = {"paso", "auto", "total"};
     private volatile boolean limpio = true;
