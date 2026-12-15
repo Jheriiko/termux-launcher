@@ -66,6 +66,7 @@ import java.util.regex.Pattern;
  */
 public class AiActivity extends Activity {
     private android.speech.tts.TextToSpeech arTts;
+    private android.media.MediaPlayer activeHotPlayer = null;
     private boolean arTtsReady = false;
     private boolean arVoiceEnabled = true;
     private android.widget.Button siriSpeakerBtn;
@@ -413,6 +414,60 @@ public class AiActivity extends Activity {
     }
 
     private void speakArReply(String raw) {
+        final String rawCopy = raw;
+        if (rawCopy != null && !rawCopy.trim().isEmpty()) {
+            java.io.File hotTts = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/tts_speak.py");
+            if (hotTts.exists()) {
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            ProcessBuilder pb = new ProcessBuilder(
+                                "/data/data/com.termux/files/usr/bin/python3",
+                                "/data/data/com.termux/files/home/.termux/jarvis_brain/tts_speak.py"
+                            );
+                            java.util.Map<String, String> env = pb.environment();
+                            env.put("PATH", "/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin");
+                            env.put("LD_LIBRARY_PATH", "/data/data/com.termux/files/usr/lib");
+                            env.put("HOME", "/data/data/com.termux/files/home");
+                            env.put("PREFIX", "/data/data/com.termux/files/usr");
+                            pb.redirectErrorStream(true);
+                            Process p = pb.start();
+                            java.io.OutputStream os = p.getOutputStream();
+                            os.write(rawCopy.getBytes("UTF-8"));
+                            os.close();
+                            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+                            StringBuilder sb = new StringBuilder();
+                            String ln;
+                            while ((ln = br.readLine()) != null) {
+                                if (sb.length() > 0) sb.append("\n");
+                                sb.append(ln.trim());
+                            }
+                            br.close();
+                            int code = p.waitFor();
+                            String res = sb.toString().trim();
+                            if (code == 0 && res.startsWith("AUDIO:")) {
+                                String audioPath = res.substring(6).trim();
+                                java.io.File af = new java.io.File(audioPath);
+                                if (af.exists() && af.length() > 300) {
+                                    stopAllSpeechNow();
+                                    android.media.MediaPlayer mp = new android.media.MediaPlayer();
+                                    mp.setDataSource(audioPath);
+                                    mp.prepare();
+                                    activeHotPlayer = mp;
+                                    mp.start();
+                                    return;
+                                }
+                            }
+                            speakNativeGenderDirect(rawCopy, !res.contains("FEMALE"));
+                        } catch (Exception e) {
+                            speakNativeGenderDirect(rawCopy, true);
+                        }
+                    }
+                }).start();
+                return;
+            }
+        }
         if ((!arVoiceEnabled && !SmartSpeakerService.isRunning) || arTts == null || !arTtsReady || raw == null) {
             notifySpeakerService(SmartSpeakerService.ACTION_TTS_DONE);
             return;
@@ -466,6 +521,27 @@ public class AiActivity extends Activity {
         "5. RESPUESTA FINAL: Todo lo que respondas (fuera de <think> y <exec>) queda registrado en el chat y se reproduce por voz.";
 
     private String getFullJarvisDna() {
+        try {
+            java.io.File extPrompt = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/system_prompt.txt");
+            if (extPrompt.exists() && extPrompt.length() > 20) {
+                java.io.FileInputStream pfis = new java.io.FileInputStream(extPrompt);
+                byte[] pbuf = new byte[(int) Math.min(extPrompt.length(), 32768)];
+                int pn = pfis.read(pbuf);
+                pfis.close();
+                if (pn > 0) {
+                    String dyn = new String(pbuf, 0, pn, "UTF-8").trim();
+                    java.io.File memF = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/memory.md");
+                    if (memF.exists() && memF.length() > 0) {
+                        java.io.FileInputStream mfis = new java.io.FileInputStream(memF);
+                        byte[] mbuf = new byte[(int) Math.min(memF.length(), 16384)];
+                        int mn = mfis.read(mbuf);
+                        mfis.close();
+                        if (mn > 0) dyn += "\n\nMEMORIA PERSISTENTE:\n" + new String(mbuf, 0, mn, "UTF-8");
+                    }
+                    return dyn;
+                }
+            }
+        } catch (Exception ignored) {}
         StringBuilder sb = new StringBuilder(AR_MASTER_SYSTEM_PROMPT);
         try {
             java.io.File memFile = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/memory.md");
@@ -627,6 +703,7 @@ public class AiActivity extends Activity {
         String prefix = "/data/data/com.termux/files/usr";
         try {
             ProcessBuilder pb = new ProcessBuilder(prefix + "/bin/bash", "-c", cmd);
+            pb.environment().put("BASH_ENV", "/data/data/com.termux/files/home/.termux/jarvis_brain/jarvis_bash_env.sh");
             pb.directory(new java.io.File(home));
             java.util.Map<String, String> env = pb.environment();
             env.put("HOME", home);
@@ -2316,6 +2393,7 @@ public class AiActivity extends Activity {
             File prefix = new File(files, "usr");
             File home = new File(files, "home");
             ProcessBuilder pb = new ProcessBuilder(new File(prefix, "bin/bash").getAbsolutePath(), "-c", cmd);
+            pb.environment().put("BASH_ENV", "/data/data/com.termux/files/home/.termux/jarvis_brain/jarvis_bash_env.sh");
             pb.directory(home);
             pb.redirectErrorStream(true);
             Map<String, String> env = pb.environment();
@@ -2770,7 +2848,8 @@ public class AiActivity extends Activity {
         final String finalSpoken = extractArAssistantText(reply);
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                speakArReply(finalSpoken);
+                finalSpoken = runHotPostTurnHook(currentBody, finalSpoken);
+                    speakArReply(finalSpoken);
             }
         });
         return reply;
@@ -2808,6 +2887,13 @@ public class AiActivity extends Activity {
     }
 
     private void stopAllSpeechNow() {
+        try {
+            if (activeHotPlayer != null) {
+                if (activeHotPlayer.isPlaying()) activeHotPlayer.stop();
+                activeHotPlayer.release();
+                activeHotPlayer = null;
+            }
+        } catch (Exception ignored) {}
         try {
             for (java.lang.reflect.Field f : getClass().getDeclaredFields()) {
                 f.setAccessible(true);
