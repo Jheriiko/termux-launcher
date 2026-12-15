@@ -2911,9 +2911,10 @@ public class AiActivity extends Activity {
             }
         }
         final String finalSpoken = extractArAssistantText(reply);
+        final String hookUserCtx = currentBody;
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                final String verifiedSpoken = runHotPostTurnHook(currentBody, finalSpoken);
+                final String verifiedSpoken = runHotPostTurnHook(hookUserCtx, finalSpoken);
                     speakArReply(verifiedSpoken);
             }
         });
