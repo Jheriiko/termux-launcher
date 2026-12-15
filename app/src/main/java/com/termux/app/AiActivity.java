@@ -658,6 +658,9 @@ public class AiActivity extends Activity {
                     }
                 }
                 return payload.toString();
+            } else if (payload.has("messages") && payload.has("system")) {
+                payload.put("system", getFullJarvisDna() + "\n\n" + payload.optString("system", ""));
+                return payload.toString();
             } else if (payload.has("messages")) {
                 org.json.JSONArray msgs = payload.optJSONArray("messages");
                 if (msgs != null) {
@@ -780,14 +783,22 @@ public class AiActivity extends Activity {
             env.put("PATH", prefix + "/bin:" + prefix + "/bin/applets:/debug_ramdisk:/sbin:/system/sbin:/system/bin:/system/xbin:/su/bin:/magisk/.core/bin" + (curPath != null ? ":" + curPath : ""));
             pb.redirectErrorStream(true);
             Process p = pb.start();
-            java.io.InputStream is = p.getInputStream();
-            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int r;
-            while ((r = is.read(buf)) != -1) {
-                baos.write(buf, 0, r);
-                if (baos.size() > 16384) break;
-            }
+            final java.io.InputStream is = p.getInputStream();
+            final java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            Thread rd = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        byte[] buf = new byte[4096];
+                        int r;
+                        while ((r = is.read(buf)) != -1) {
+                            synchronized (baos) {
+                                if (baos.size() < 16384) baos.write(buf, 0, r);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+            });
+            rd.start();
             boolean finished = true;
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 finished = p.waitFor(45, java.util.concurrent.TimeUnit.SECONDS);
@@ -795,6 +806,7 @@ public class AiActivity extends Activity {
             } else {
                 p.waitFor();
             }
+            try { rd.join(1500); } catch (InterruptedException ignored) {}
             int code = finished ? p.exitValue() : -1;
             String out = baos.toString("UTF-8").trim();
             if (out.length() > 5500) out = out.substring(0, 5500) + "\n...[salida truncada]";
@@ -2888,7 +2900,7 @@ public class AiActivity extends Activity {
             String screenB64 = null;
             if (wantsVision) {
                 screenB64 = captureScaledScreenBase64();
-                execReport.append(screenB64 != null
+                execReport.append((screenB64 != null && !screenB64.isEmpty())
                     ? "[VISIÓN] Captura de pantalla adjuntada en alta claridad.\n"
                     : "[VISIÓN] No se pudo capturar la pantalla; usa jarvis-ctl screen-read.\n");
             }
@@ -2912,10 +2924,10 @@ public class AiActivity extends Activity {
         }
         final String finalSpoken = extractArAssistantText(reply);
         final String hookUserCtx = currentBody;
+        final String verifiedSpoken = runHotPostTurnHook(hookUserCtx, finalSpoken);
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                final String verifiedSpoken = runHotPostTurnHook(hookUserCtx, finalSpoken);
-                    speakArReply(verifiedSpoken);
+                speakArReply(verifiedSpoken);
             }
         });
         return reply;
@@ -3093,10 +3105,10 @@ public class AiActivity extends Activity {
     }
 
     private String captureScaledScreenBase64() {
-        String tmpPath = "/data/local/tmp/jarvis_eye_cap.png";
+        String tmpPath = new java.io.File(getCacheDir(), "jarvis_eye_cap.png").getAbsolutePath();
         try {
             Process p = Runtime.getRuntime().exec(new String[] {
-                "su", "-c", "screencap -p " + tmpPath + " && chmod 644 " + tmpPath
+                "su", "-c", "screencap -p " + tmpPath + " && chmod 666 " + tmpPath
             });
             p.waitFor();
             java.io.File imgFile = new java.io.File(tmpPath);
