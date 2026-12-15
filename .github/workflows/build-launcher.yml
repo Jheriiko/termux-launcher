@@ -16,25 +16,10 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Cache Gradle y dependencias
-        uses: actions/cache@v4
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-      - name: Cache Android NDK y CMake
-        uses: actions/cache@v4
-        with:
-          path: |
-            /usr/local/lib/android/sdk/ndk
-            /usr/local/lib/android/sdk/cmake
-            ~/.android/build-cache
-          key: android-ndk-cmake-${{ runner.os }}-${{ hashFiles('.github/workflows/*.yml', '**/build.gradle*') }}
-          restore-keys: |
-            android-ndk-cmake-${{ runner.os }}-
+          cache-read-only: false
       - name: Accept Android SDK licenses
         run: yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
@@ -42,8 +27,10 @@ jobs:
         id: cache-lorie
         uses: actions/cache@v4
         with:
-          path: "**/lorie.aar"
-          key: lorie-aar-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/*.c', '**/*.cpp', '**/*.h', '**/x11/**', '**/lorie/**') }}
+          path: |
+            **/lorie.aar
+            app/libs/*.aar
+          key: lorie-aar-${{ runner.os }}-v2-${{ hashFiles('.github/workflows/build-launcher.yml') }}
       - name: Compilar Termux:X11 (lorie.aar)
         if: steps.cache-lorie.outputs.cache-hit != 'true'
         run: |
