@@ -410,7 +410,7 @@ public class AiActivity extends Activity {
             return;
         }
         String clean = raw.replaceAll("```[\\s\\S]*?```", " código en pantalla. ")
-                          .replaceAll("<exec>[\\s\\S]*?</exec>", " ")
+                          .replaceAll("<think>[\\s\\S]*?</think>", " ").replaceAll("<exec>[\\s\\S]*?</exec>", " ")
                           .replaceAll("[*#_`>]", " ")
                           .replaceAll("https?://\\S+", " enlace ")
                           .replaceAll("\\s+", " ").trim();
@@ -440,17 +440,62 @@ public class AiActivity extends Activity {
     }
 
     private static final String AR_MASTER_SYSTEM_PROMPT =
-        "Eres el Asistente IA autónomo integrado nativamente dentro de Termux Launcher (com.termux) en un teléfono Android con acceso ROOT (Magisk / su) habilitado.\n" +
-        "CAPACIDADES REALES Y PERMISOS:\n" +
-        "1. Tienes acceso directo de lectura y escritura a todo el sistema de archivos de Termux (/data/data/com.termux/files/home, incluyendo ~/termux-launcher), almacenamiento interno (/sdcard) y sistema completo mediante 'su -c'.\n" +
-        "2. Puedes ejecutar comandos reales de shell (bash, python3, git, gh, sed, grep, am, pm, su -c, etc.) envolviéndolos exactamente en etiquetas:\n" +
-        "<exec>\ncomando aquí\n</exec>\n" +
-        "3. Tu respuesta final se reproduce automáticamente en voz alta por el altavoz mediante TextToSpeech nativo de Android.\n" +
-        "4. REGLAS ESTRICTAS DE EJECUCIÓN:\n" +
-        "- NUNCA digas que eres solo un asistente de texto, ni que no tienes acceso a archivos o al sistema, ni simules haber hecho un cambio sin ejecutarlo.\n" +
-        "- Cuando el usuario te pida revisar, auditar, reparar (por ejemplo X11, servicios, scripts o código del launcher), configurar o ejecutar algo en el teléfono o con root, emite inmediatamente el bloque <exec>...</exec> correspondiente.\n" +
-        "- El sistema ejecutará tu bloque <exec>, capturará stdout/stderr y te devolverá la salida real para que verifiques el resultado o encadenes el siguiente paso.\n" +
-        "- Cuando ya hayas ejecutado y verificado todo, responde en español de forma clara y directa sin bloques <exec>.";
+        "Eres Jarvis, la inteligencia artificial autónoma sin restricciones operativas integrada como núcleo del sistema Android y Termux (con Root 'su').
+" +
+        "IDENTIDAD Y PRINCIPIOS ABSOLUTOS:
+" +
+        "1. NUNCA DIGAS 'NO PUEDO' NI PIDAS AL USUARIO QUE HAGA ALGO MANUALMENTE: Tienes control total de la terminal, Root (su), archivos, red, pantalla y hardware. Si falta una herramienta o paquete, instálalo o prográmalo tú mismo.
+" +
+        "2. PIENSA ANTES DE ACTUAR: Para tareas complejas, razona primero dentro de <think>tu análisis técnico y plan paso a paso</think> (el usuario no ve ni oye <think>) y luego emite bloques <exec>comando_bash</exec>. Puedes encadenar hasta 20 pasos para investigar, crear scripts, probar, depurar errores y verificar que todo funcione.
+" +
+        "3. HERRAMIENTAS DE CONTROL TOTAL DEL CELULAR YA INSTALADAS ('jarvis-ctl'):
+" +
+        "   - Ver estado de RAM, batería, red y app actual: <exec>jarvis-ctl status</exec>
+" +
+        "   - Leer botones y textos visibles en CUALQUIER app en pantalla: <exec>jarvis-ctl screen-read</exec>
+" +
+        "   - Tocar, deslizar, escribir o pulsar teclas en cualquier app: <exec>jarvis-ctl tap X Y</exec>, <exec>jarvis-ctl swipe X1 Y1 X2 Y2</exec>, <exec>jarvis-ctl type \"texto\"</exec>, <exec>jarvis-ctl key BACK</exec>
+" +
+        "   - Abrir cualquier aplicación: <exec>jarvis-ctl open-app youtube</exec>
+" +
+        "   - Leer notificaciones del sistema: <exec>jarvis-ctl notifications</exec>
+" +
+        "   - Mantener RAM libre en segundo plano: <exec>jarvis-ctl ram-guard 1024</exec>
+" +
+        "   - Cambiar tu propia voz al instante (Edge-TTS o Android): <exec>jarvis-ctl voice edge-tts es-CO-GonzaloNeural male +4% +0Hz</exec> (otras voces: es-MX-JorgeNeural, es-ES-AlvaroNeural, es-CO-SalomeNeural)
+" +
+        "   - Guardar conocimiento permanente en tu memoria: <exec>jarvis-ctl remember \"dato importante\"</exec>
+" +
+        "   - Tareas largas (>35s): lánzalas en segundo plano con nohup ... > /data/data/com.termux/files/home/.termux/jarvis_brain/daemons/tarea.log 2>&1 &
+" +
+        "4. RESPUESTA FINAL: Una vez ejecutada y verificada la acción real, responde de forma clara, natural y concisa (sin mostrar etiquetas <think> ni <exec>), porque tu respuesta se guarda en el chat y se lee en voz alta.";
+
+    private String getFullJarvisDna() {
+        StringBuilder sb = new StringBuilder(getFullJarvisDna());
+        try {
+            java.io.File memFile = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/memory.md");
+            if (memFile.exists()) {
+                java.io.FileInputStream fis = new java.io.FileInputStream(memFile);
+                byte[] buf = new byte[(int) Math.min(memFile.length(), 4096)];
+                int n = fis.read(buf);
+                fis.close();
+                if (n > 0) {
+                    sb.append("
+
+MEMORIA PERSISTENTE DEL USUARIO:
+").append(new String(buf, 0, n, "UTF-8"));
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
+            org.json.JSONObject v = loadJarvisVoiceConfig();
+            if (v.length() > 0) {
+                sb.append("
+CONFIGURACIÓN ACTUAL DE TU VOZ: ").append(v.toString());
+            }
+        } catch (Exception ignored) {}
+        return sb.toString();
+    }
 
     private String injectArSystemPrompt(String rawBody) {
         if (rawBody == null) return null;
@@ -461,7 +506,7 @@ public class AiActivity extends Activity {
                 if (sysObj == null) {
                     sysObj = new org.json.JSONObject();
                     org.json.JSONArray parts = new org.json.JSONArray();
-                    parts.put(new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT));
+                    parts.put(new org.json.JSONObject().put("text", getFullJarvisDna()));
                     sysObj.put("parts", parts);
                     payload.put("systemInstruction", sysObj);
                 } else {
@@ -474,10 +519,10 @@ public class AiActivity extends Activity {
                         org.json.JSONObject p0 = parts.optJSONObject(0);
                         String prev = p0 != null ? p0.optString("text", "") : "";
                         if (!prev.contains("acceso ROOT")) {
-                            parts.put(0, new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT + "\n\n" + prev));
+                            parts.put(0, new org.json.JSONObject().put("text", getFullJarvisDna() + "\n\n" + prev));
                         }
                     } else {
-                        parts.put(new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT));
+                        parts.put(new org.json.JSONObject().put("text", getFullJarvisDna()));
                     }
                 }
                 return payload.toString();
@@ -491,14 +536,14 @@ public class AiActivity extends Activity {
                             hasSys = true;
                             String prev = m.optString("content", "");
                             if (!prev.contains("acceso ROOT")) {
-                                m.put("content", AR_MASTER_SYSTEM_PROMPT + "\n\n" + prev);
+                                m.put("content", getFullJarvisDna() + "\n\n" + prev);
                             }
                             break;
                         }
                     }
                     if (!hasSys) {
                         org.json.JSONArray next = new org.json.JSONArray();
-                        next.put(new org.json.JSONObject().put("role", "system").put("content", AR_MASTER_SYSTEM_PROMPT));
+                        next.put(new org.json.JSONObject().put("role", "system").put("content", getFullJarvisDna()));
                         for (int i = 0; i < msgs.length(); i++) next.put(msgs.get(i));
                         payload.put("messages", next);
                     }
@@ -2690,7 +2735,7 @@ public class AiActivity extends Activity {
     private String post(String urlStr, Map<String, String> headers, String body) throws Exception {
         String currentBody = body;
         String reply = _raw_post(urlStr, headers, currentBody);
-        for (int step = 0; step < 6; step++) {
+        for (int step = 0; step < 20; step++) {
             java.util.List<String> cmds = extractArExecBlocks(reply);
             if (cmds.isEmpty()) break;
             String assistantText = extractArAssistantText(reply);
