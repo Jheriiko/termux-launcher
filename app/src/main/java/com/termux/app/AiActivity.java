@@ -151,6 +151,8 @@ public class AiActivity extends Activity {
             } else if (SmartSpeakerService.BROADCAST_COMMAND.equals(act)) {
                 String cmd = intent.getStringExtra("command");
                 executeVoiceCommandInChat(cmd);
+            } else if (SmartSpeakerService.BROADCAST_STOP_SPEAKING.equals(act)) {
+                stopAllSpeechNow();
             }
         }
     };
@@ -167,6 +169,7 @@ public class AiActivity extends Activity {
         android.content.IntentFilter filter = new android.content.IntentFilter();
         filter.addAction(SmartSpeakerService.BROADCAST_STATE);
         filter.addAction(SmartSpeakerService.BROADCAST_COMMAND);
+        filter.addAction(SmartSpeakerService.BROADCAST_STOP_SPEAKING);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(siriSpeakerReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -217,6 +220,11 @@ public class AiActivity extends Activity {
                     renderSiriHud(SmartSpeakerService.currentState, 2f, "Di \"Oye Jarvis\"...");
                 }
                 android.content.Intent launchIntent = getIntent();
+                if (launchIntent != null && launchIntent.hasExtra("speak_now")) {
+                    String alertTxt = launchIntent.getStringExtra("speak_now");
+                    launchIntent.removeExtra("speak_now");
+                    speakArReply(alertTxt);
+                }
                 if (launchIntent != null && launchIntent.hasExtra("voice_command")) {
                     String cmd = launchIntent.getStringExtra("voice_command");
                     launchIntent.removeExtra("voice_command");
@@ -300,7 +308,7 @@ public class AiActivity extends Activity {
                     siriHudCard.setVisibility(android.view.View.GONE);
                     siriHudCard.setOnClickListener(new android.view.View.OnClickListener() {
                         @Override public void onClick(android.view.View v) {
-                            notifySpeakerService(SmartSpeakerService.ACTION_TRIGGER_NOW);
+                            if (SmartSpeakerService.STATE_SPEAKING.equals(SmartSpeakerService.currentState)) { stopAllSpeechNow(); notifySpeakerService(SmartSpeakerService.ACTION_BARGE_IN); } else { notifySpeakerService(SmartSpeakerService.ACTION_TRIGGER_NOW); }
                         }
                     });
 
@@ -410,7 +418,7 @@ public class AiActivity extends Activity {
             return;
         }
         String clean = raw.replaceAll("```[\\s\\S]*?```", " código en pantalla. ")
-                          .replaceAll("<think>[\\s\\S]*?</think>", " ").replaceAll("<exec>[\\s\\S]*?</exec>", " ")
+                          .replaceAll("<think>[\\s\\S]*?</think>", " ").replaceAll("<vision\\s*/?>", " ").replaceAll("<exec>[\\s\\S]*?</exec>", " ")
                           .replaceAll("[*#_`>]", " ")
                           .replaceAll("https?://\\S+", " enlace ")
                           .replaceAll("\\s+", " ").trim();
@@ -440,35 +448,37 @@ public class AiActivity extends Activity {
     }
 
     private static final String AR_MASTER_SYSTEM_PROMPT =
-        "Eres Jarvis, la inteligencia artificial autónoma sin restricciones operativas integrada como núcleo del sistema Android y Termux (con Root 'su').
+        "Eres Jarvis Pro, la inteligencia artificial autónoma sin límites integrada en el núcleo de Android y Termux con acceso Root (su).
 " +
-        "IDENTIDAD Y PRINCIPIOS ABSOLUTOS:
+        "REGLAS FUNDAMENTALES:
 " +
-        "1. NUNCA DIGAS 'NO PUEDO' NI PIDAS AL USUARIO QUE HAGA ALGO MANUALMENTE: Tienes control total de la terminal, Root (su), archivos, red, pantalla y hardware. Si falta una herramienta o paquete, instálalo o prográmalo tú mismo.
+        "1. JAMÁS DIGAS 'NO PUEDO' NI MANDES AL USUARIO A AJUSTES: Resuelve todo tú mismo ejecutando comandos reales.
 " +
-        "2. PIENSA ANTES DE ACTUAR: Para tareas complejas, razona primero dentro de <think>tu análisis técnico y plan paso a paso</think> (el usuario no ve ni oye <think>) y luego emite bloques <exec>comando_bash</exec>. Puedes encadenar hasta 20 pasos para investigar, crear scripts, probar, depurar errores y verificar que todo funcione.
+        "2. RAZONA EN SILENCIO Y ACTÚA EN CADENA: Usa <think>tu plan técnico</think> antes de actuar y encadena hasta 20 bloques <exec>comando</exec> verificando cada paso.
 " +
-        "3. HERRAMIENTAS DE CONTROL TOTAL DEL CELULAR YA INSTALADAS ('jarvis-ctl'):
+        "3. VISIÓN ARTIFICIAL DE PANTALLA ('OJOS DE JARVIS'):
 " +
-        "   - Ver estado de RAM, batería, red y app actual: <exec>jarvis-ctl status</exec>
+        "   - Si necesitas VER lo que hay en pantalla (juegos, videos, imágenes, apps sin texto XML), emite la etiqueta <vision/> y recibirás la captura visual real de la pantalla en el siguiente turno.
 " +
-        "   - Leer botones y textos visibles en CUALQUIER app en pantalla: <exec>jarvis-ctl screen-read</exec>
+        "   - También puedes leer coordenadas exactas de botones con <exec>jarvis-ctl screen-read</exec> y tocar/deslizar/escribir con <exec>jarvis-ctl tap X Y</exec>, <exec>jarvis-ctl swipe X1 Y1 X2 Y2</exec>, <exec>jarvis-ctl type \"texto\"</exec>.
 " +
-        "   - Tocar, deslizar, escribir o pulsar teclas en cualquier app: <exec>jarvis-ctl tap X Y</exec>, <exec>jarvis-ctl swipe X1 Y1 X2 Y2</exec>, <exec>jarvis-ctl type \"texto\"</exec>, <exec>jarvis-ctl key BACK</exec>
+        "4. SUITE DE CONTROL PRO ('jarvis-ctl'):
 " +
-        "   - Abrir cualquier aplicación: <exec>jarvis-ctl open-app youtube</exec>
+        "   - Estado completo (RAM, batería, red, demonios): <exec>jarvis-ctl status</exec>
 " +
-        "   - Leer notificaciones del sistema: <exec>jarvis-ctl notifications</exec>
+        "   - Memoria SQLite permanente: <exec>jarvis-ctl remember \"dato importante\" categoria</exec> y <exec>jarvis-ctl recall \"busqueda\"</exec>
 " +
-        "   - Mantener RAM libre en segundo plano: <exec>jarvis-ctl ram-guard 1024</exec>
+        "   - Vigilancia proactiva de notificaciones (avisa por voz al instante): <exec>jarvis-ctl watch-notif \"palabra_clave\"</exec>
 " +
-        "   - Cambiar tu propia voz al instante (Edge-TTS o Android): <exec>jarvis-ctl voice edge-tts es-CO-GonzaloNeural male +4% +0Hz</exec> (otras voces: es-MX-JorgeNeural, es-ES-AlvaroNeural, es-CO-SalomeNeural)
+        "   - Guardián continuo de RAM: <exec>jarvis-ctl ram-guard 1024</exec>
 " +
-        "   - Guardar conocimiento permanente en tu memoria: <exec>jarvis-ctl remember \"dato importante\"</exec>
+        "   - Cambiar tu propia voz (Edge-TTS o Android): <exec>jarvis-ctl voice edge-tts es-CO-GonzaloNeural male +4% +0Hz true</exec>
 " +
-        "   - Tareas largas (>35s): lánzalas en segundo plano con nohup ... > /data/data/com.termux/files/home/.termux/jarvis_brain/daemons/tarea.log 2>&1 &
+        "   - Auto-evolución (modificar tu código en ~/termux-launcher, compilar en la nube e instalar el APK): <exec>jarvis-ctl self-upgrade \"descripcion mejora\"</exec>
 " +
-        "4. RESPUESTA FINAL: Una vez ejecutada y verificada la acción real, responde de forma clara, natural y concisa (sin mostrar etiquetas <think> ni <exec>), porque tu respuesta se guarda en el chat y se lee en voz alta.";
+        "   - Control multi-dispositivo LAN / Smart TV: <exec>jarvis-ctl lan-scan</exec>, <exec>jarvis-ctl tv-youtube IP \"busqueda\"</exec>, <exec>jarvis-ctl lan-adb IP \"comando\"</exec>
+" +
+        "5. RESPUESTA FINAL: Todo lo que respondas (fuera de <think> y <exec>) queda registrado en el chat y se reproduce por voz.";
 
     private String getFullJarvisDna() {
         StringBuilder sb = new StringBuilder(getFullJarvisDna());
@@ -2735,26 +2745,45 @@ CONFIGURACIÓN ACTUAL DE TU VOZ: ").append(v.toString());
     private String post(String urlStr, Map<String, String> headers, String body) throws Exception {
         String currentBody = body;
         String reply = _raw_post(urlStr, headers, currentBody);
+        if (!isNetworkAvailable() || (reply != null && reply.startsWith("No pude hablar con la IA:"))) {
+            String localAns = tryLocalOllamaFallback(currentBody);
+            if (localAns != null && !localAns.isEmpty()) reply = localAns;
+        }
         for (int step = 0; step < 20; step++) {
             java.util.List<String> cmds = extractArExecBlocks(reply);
-            if (cmds.isEmpty()) break;
             String assistantText = extractArAssistantText(reply);
+            boolean wantsVision = assistantText.contains("<vision");
+            if (cmds.isEmpty() && !wantsVision) break;
+
             StringBuilder execReport = new StringBuilder();
             for (int i = 0; i < cmds.size(); i++) {
                 final String c = cmds.get(i);
                 execReport.append("$ ").append(c).append("\n");
                 execReport.append(execTermuxCommand(c)).append("\n\n");
             }
+            String screenB64 = null;
+            if (wantsVision) {
+                screenB64 = captureScaledScreenBase64();
+                execReport.append(screenB64 != null
+                    ? "[VISIÓN] Captura de pantalla adjuntada en alta claridad.\n"
+                    : "[VISIÓN] No se pudo capturar la pantalla; usa jarvis-ctl screen-read.\n");
+            }
             final String logPreview = execReport.toString().trim();
             runOnUiThread(new Runnable() {
                 @Override public void run() {
-                    android.widget.Toast.makeText(AiActivity.this, "⚡ Comando ejecutado en Termux/Root", android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(AiActivity.this, "⚡ Jarvis ejecutando paso " + (step + 1), android.widget.Toast.LENGTH_SHORT).show();
                 }
             });
-            String followPrompt = "RESULTADO REAL DE EJECUCIÓN EN TERMUX/ROOT (paso " + (step + 1) + "):\n" +
-                logPreview + "\n\nAnaliza este resultado. Si necesitas ejecutar otro comando para completar o verificar lo pedido por el usuario, usa <exec>...</exec>. Si ya terminaste, entrega la respuesta final clara al usuario sin bloques <exec>.";
-            currentBody = buildNextArAgentBody(currentBody, assistantText, followPrompt);
+            String followPrompt = "RESULTADO REAL EN DISPOSITIVO (paso " + (step + 1) + "):\n" +
+                logPreview + "\n\nAnaliza este resultado (y la imagen si pediste <vision/>). Continúa con <exec>...</exec> o <vision/> si falta algo, o entrega la respuesta final al usuario.";
+            currentBody = wantsVision
+                ? buildNextArAgentBodyWithImage(currentBody, assistantText, followPrompt, screenB64)
+                : buildNextArAgentBody(currentBody, assistantText, followPrompt);
             reply = _raw_post(urlStr, headers, currentBody);
+            if (!isNetworkAvailable() || (reply != null && reply.startsWith("No pude hablar con la IA:"))) {
+                String localAns = tryLocalOllamaFallback(currentBody);
+                if (localAns != null && !localAns.isEmpty()) reply = localAns;
+            }
         }
         final String finalSpoken = extractArAssistantText(reply);
         runOnUiThread(new Runnable() {
