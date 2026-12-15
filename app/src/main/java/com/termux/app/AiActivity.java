@@ -413,6 +413,71 @@ public class AiActivity extends Activity {
         return null;
     }
 
+    private String runHotPostTurnHook(String userCtx, String rawReply) {
+        if (rawReply == null) return "";
+        try {
+            java.io.File hookFile = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/post_turn_hook.py");
+            if (!hookFile.exists()) return rawReply;
+            org.json.JSONObject req = new org.json.JSONObject();
+            req.put("user", userCtx != null ? userCtx : "");
+            req.put("reply", rawReply);
+
+            ProcessBuilder pb = new ProcessBuilder(
+                "/data/data/com.termux/files/usr/bin/python3",
+                hookFile.getAbsolutePath()
+            );
+            java.util.Map<String, String> env = pb.environment();
+            env.put("PATH", "/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin");
+            env.put("LD_LIBRARY_PATH", "/data/data/com.termux/files/usr/lib");
+            env.put("HOME", "/data/data/com.termux/files/home");
+            env.put("PREFIX", "/data/data/com.termux/files/usr");
+            pb.redirectErrorStream(true);
+
+            Process p = pb.start();
+            java.io.OutputStream os = p.getOutputStream();
+            os.write(req.toString().getBytes("UTF-8"));
+            os.close();
+
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String ln;
+            while ((ln = br.readLine()) != null) sb.append(ln);
+            br.close();
+            if (p.waitFor() == 0) {
+                org.json.JSONObject out = new org.json.JSONObject(sb.toString().trim());
+                String verifiedReply = out.optString("reply", "").trim();
+                if (!verifiedReply.isEmpty()) return verifiedReply;
+            }
+        } catch (Exception ignored) {}
+        return rawReply;
+    }
+
+    private void speakNativeGenderDirect(String raw, boolean isMale) {
+        try {
+            if (arTts == null) return;
+            String clean = raw.replaceAll("(?is)<[^>]+>", " ").replaceAll("[*#_`~]", "").replaceAll("\\s+", " ").trim();
+            if (clean.isEmpty()) return;
+            arTts.setLanguage(new java.util.Locale("es", "CO"));
+            arTts.setPitch(isMale ? 0.78f : 1.05f);
+            arTts.setSpeechRate(1.02f);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP && arTts.getVoices() != null) {
+                for (android.speech.tts.Voice v : arTts.getVoices()) {
+                    String n = v.getName().toLowerCase(java.util.Locale.ROOT);
+                    if (v.getLocale() != null && "es".equalsIgnoreCase(v.getLocale().getLanguage())) {
+                        if (isMale && (n.contains("male") || n.contains("-esd-") || n.contains("-esb-"))) {
+                            arTts.setVoice(v);
+                            break;
+                        } else if (!isMale && (n.contains("female") || n.contains("-esa-") || n.contains("-esc-"))) {
+                            arTts.setVoice(v);
+                            break;
+                        }
+                    }
+                }
+            }
+            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ai_reply_" + System.currentTimeMillis());
+        } catch (Exception ignored) {}
+    }
+
     private void speakArReply(String raw) {
         final String rawCopy = raw;
         if (rawCopy != null && !rawCopy.trim().isEmpty()) {
@@ -2848,8 +2913,8 @@ public class AiActivity extends Activity {
         final String finalSpoken = extractArAssistantText(reply);
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                finalSpoken = runHotPostTurnHook(currentBody, finalSpoken);
-                    speakArReply(finalSpoken);
+                final String verifiedSpoken = runHotPostTurnHook(currentBody, finalSpoken);
+                    speakArReply(verifiedSpoken);
             }
         });
         return reply;
