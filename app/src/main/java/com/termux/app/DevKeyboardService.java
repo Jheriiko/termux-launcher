@@ -1,4 +1,7 @@
 package com.termux.app;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
+import java.io.FileOutputStream;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -36,6 +39,82 @@ import java.util.Properties;
  * Configuracion editable desde la terminal: ~/.termux-dev/teclado.conf
  */
 public class DevKeyboardService extends InputMethodService {
+    private void kbProAiAction() {
+        try {
+            String txt = "";
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) {
+                ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
+                if (et != null && et.text != null) txt = et.text.toString().trim();
+            }
+            File dir = new File(new File(getFilesDir(), "home"), ".termux-dev");
+            if (!dir.exists()) dir.mkdirs();
+            File f = new File(dir, "ia_prefill.txt");
+            String prompt = txt.isEmpty()
+                    ? "Ayúdame a redactar una respuesta clara y profesional."
+                    : "Mejora, corrige y haz más profesional este texto:\n" + txt;
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write(prompt.getBytes("UTF-8"));
+            fos.close();
+
+            Intent i = new Intent(this, AiActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+        } catch (Exception ignored) {}
+    }
+
+    private View wrapWithProBar(View base) {
+        if (base == null) return null;
+        float d = getResources().getDisplayMetrics().density;
+        int p6 = (int) (6 * d), p10 = (int) (10 * d);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(0xFF12161D);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(p6, p6, p6, p6);
+
+        String[][] items = new String[][]{
+            {"✦ Mejorar con IA", "ai"},
+            {"💬 Auto", "auto"},
+            {"🏠 Inicio", "home"}
+        };
+        for (final String[] it : items) {
+            TextView b = new TextView(this);
+            b.setText(it[0]);
+            b.setTextColor(Color.WHITE);
+            b.setTextSize(12f);
+            b.setTypeface(null, Typeface.BOLD);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(p10, p6, p10, p6);
+            GradientDrawable g = new GradientDrawable();
+            g.setCornerRadius(10 * d);
+            g.setColor("ai".equals(it[1]) ? 0xFF6B4FD8 : 0xFF263340);
+            b.setBackground(g);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if ("ai".equals(it[1])) kbProAiAction();
+                    else if ("auto".equals(it[1])) {
+                        Intent i = new Intent(DevKeyboardService.this, AutoReplyActivity.class);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                        startActivity(i);
+                    } else {
+                        Intent i = new Intent(DevKeyboardService.this, HomeActivity.class);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                        startActivity(i);
+                    }
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMargins((int) (3 * d), 0, (int) (3 * d), 0);
+            bar.addView(b, lp);
+        }
+        wrap.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        wrap.addView(base, new LinearLayout.LayoutParams(-1, -2));
+        return wrap;
+    }
+
 
     private static final String[] D1 = {"Esc", "Tab", "Ctrl", "Alt", "\u2190", "\u2193", "\u2191", "\u2192", "IA"};
     private static final String[] D2 = {"|", "~", "/", "\\", "-", "_", "$", "\"", "'", "&"};
@@ -348,7 +427,7 @@ public class DevKeyboardService extends InputMethodService {
         root.setOrientation(LinearLayout.VERTICAL);
         loadConfig();
         render();
-        return root;
+        return wrapWithProBar(root);
     }
 
     @Override

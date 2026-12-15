@@ -1,4 +1,8 @@
 package com.termux.app;
+import android.graphics.Typeface;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -35,6 +39,143 @@ public class AutoReplyActivity extends Activity {
 
     private float swipeStartX, swipeStartY;
 
+    private File arConfDir() {
+        File d = new File(new File(getFilesDir(), "home"), ".termux-dev");
+        if (!d.exists()) d.mkdirs();
+        return d;
+    }
+
+    private String readSmallFile(File f, String def) {
+        try {
+            if (!f.exists()) return def;
+            byte[] b = new byte[(int) Math.min(f.length(), 16384)];
+            FileInputStream fis = new FileInputStream(f);
+            int n = fis.read(b);
+            fis.close();
+            return n > 0 ? new String(b, 0, n, "UTF-8") : def;
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private void writeSmallFile(File f, String text) {
+        try {
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write(text.getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {}
+    }
+
+    private TextView makeArChip(String label, int color, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(12f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(10), dp(7), dp(10), dp(7));
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(12));
+        g.setColor(color);
+        tv.setBackground(g);
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    private void injectProCards() {
+        if (box == null) return;
+
+        LinearLayout navBar = new LinearLayout(this);
+        navBar.setOrientation(LinearLayout.HORIZONTAL);
+        navBar.setPadding(0, 0, 0, dp(10));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.setMargins(dp(3), 0, dp(3), 0);
+
+        navBar.addView(makeArChip("🏠 Inicio", C_FIELD, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(AutoReplyActivity.this, HomeActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(i);
+            }
+        }), nlp);
+        navBar.addView(makeArChip("✦ IA", C_FIELD, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(AutoReplyActivity.this, AiActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(i);
+                overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
+            }
+        }), nlp);
+        navBar.addView(makeArChip("💬 AutoResponder", 0xFF1F9D55, new View.OnClickListener() {
+            @Override public void onClick(View v) {}
+        }), nlp);
+        box.addView(navBar, 0);
+
+        final File profFile = new File(arConfDir(), "autoreply_profile.conf");
+        String curProf = readSmallFile(profFile, "trabajo").trim();
+
+        LinearLayout profCard = card("Perfiles Rápidos y Filtros Pro");
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] profs = new String[][]{
+            {"💼 Trabajo", "trabajo", "Responde de forma amable, profesional y orientada a ventas/servicios."},
+            {"🏠 Personal", "personal", "Responde cercano, cordial y natural como amigo."},
+            {"⛔ Ocupado", "ocupado", "Indica brevemente que estoy ocupado en este momento y responderé pronto."},
+            {"🤖 IA Libre", "ia_libre", "Actúa como asistente inteligente completo y resuelve cualquier duda."}
+        };
+        for (final String[] pr : profs) {
+            boolean sel = curProf.startsWith(pr[1]);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, -2, 1f);
+            plp.setMargins(dp(2), 0, dp(2), 0);
+            row1.addView(makeArChip(pr[0], sel ? 0xFF25D366 : C_FIELD, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    writeSmallFile(profFile, pr[1] + "\n" + pr[2]);
+                    Toast.makeText(AutoReplyActivity.this, "Perfil activo: " + pr[0], Toast.LENGTH_SHORT).show();
+                    render();
+                }
+            }), plp);
+        }
+        profCard.addView(row1);
+
+        TextView desc = new TextView(this);
+        desc.setText("Instrucción del perfil: " + readSmallFile(profFile, "trabajo\nModo profesional activo"));
+        desc.setTextColor(C_SUB);
+        desc.setTextSize(12f);
+        desc.setPadding(0, dp(8), 0, 0);
+        profCard.addView(desc);
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.setMargins(0, 0, 0, dp(10));
+        box.addView(profCard, 1, clp);
+
+        LinearLayout logCard = card("Registro en Vivo de Autorespuestas");
+        final File logFile = new File(arConfDir(), "autoreply.log");
+        String logs = readSmallFile(logFile, "Aún no hay respuestas registradas en autoreply.log");
+        if (logs.length() > 1400) logs = logs.substring(logs.length() - 1400);
+        TextView logTv = new TextView(this);
+        logTv.setText(logs);
+        logTv.setTextColor(C_TEXT);
+        logTv.setTextSize(11.5f);
+        logCard.addView(logTv);
+
+        LinearLayout logBtns = new LinearLayout(this);
+        logBtns.setOrientation(LinearLayout.HORIZONTAL);
+        logBtns.setPadding(0, dp(8), 0, 0);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, -2, 1f);
+        blp.setMargins(dp(3), 0, dp(3), 0);
+        logBtns.addView(makeArChip("🔄 Actualizar", C_FIELD, new View.OnClickListener() {
+            @Override public void onClick(View v) { render(); }
+        }), blp);
+        logBtns.addView(makeArChip("🧹 Limpiar registro", 0xFF8B2635, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                writeSmallFile(logFile, "");
+                render();
+            }
+        }), blp);
+        logCard.addView(logBtns);
+        box.addView(logCard, clp);
+    }
+
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
         if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
@@ -46,17 +187,22 @@ public class AutoReplyActivity extends Activity {
             float minSwipe = 75f * getResources().getDisplayMetrics().density;
             if (Math.abs(dx) > minSwipe && Math.abs(dx) > Math.abs(dy) * 1.6f) {
                 if (dx > 0) {
-                    startActivity(new Intent(this, AiActivity.class));
+                    Intent i = new Intent(this, AiActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
-                    finish();
                 } else {
-                    finish();
+                    Intent i = new Intent(this, HomeActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(i);
                 }
                 return true;
             }
         }
         return super.dispatchTouchEvent(ev);
     }
+
+
 
 
     private static final int C_BG = 0xFF0F1419;
@@ -529,6 +675,8 @@ public class AutoReplyActivity extends Activity {
         }));
         lg.addView(lr);
         lg.addView(text("Archivo de configuración: ~/.termux-dev/autoresponder.json", 11, C_SUB, false));
+    
+        injectProCards();
     }
 
     private void paintDay(TextView d, boolean on) {

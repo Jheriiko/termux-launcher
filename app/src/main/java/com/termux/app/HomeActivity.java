@@ -1,4 +1,8 @@
 package com.termux.app;
+import android.app.ActivityManager;
+import android.content.Context;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 
 import android.widget.ScrollView;
 import android.app.Activity;
@@ -953,9 +957,21 @@ public class HomeActivity extends Activity {
 
     private void openAi() {
         try {
-            startActivity(new Intent(this, AiActivity.class));
+            Intent i = new Intent(this, AiActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
         } catch (Exception e) {
             note("No se pudo abrir el asistente");
+        }
+    }
+
+    private void openAutoReply() {
+        try {
+            Intent i = new Intent(this, AutoReplyActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+        } catch (Exception e) {
+            note("No se pudo abrir la autorespuesta");
         }
     }
 
@@ -2751,12 +2767,130 @@ public class HomeActivity extends Activity {
         }
     }
 
-    // ---- v50: escritorio vertical con deslizamiento horizontal a IA y AutoResponder ----
+    // ---- v51 Pro: escritorio vertical + Spotlight + Centro de Control + Navegacion fluida ----
     private HorizontalScrollView iosPager;
     private ScrollView iosMainScroll;
-    private LinearLayout iosRow, iosDock, iosToday, iosMainCol;
+    private LinearLayout iosRow, iosDock, iosToday, iosMainCol, iosTopNav, iosSearchBar;
+    private EditText iosSearchInput;
+    private String iosFilterQuery = "";
     private int iosPage = 0;
     private String iosMoving;
+
+    private TextView makeTopPill(String text, boolean active, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(12f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(10), dp(6), dp(10), dp(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(active ? Color.parseColor("#6B4FD8") : Color.parseColor("#44141821"));
+        tv.setBackground(bg);
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    private void showControlCenter() {
+        String ramInfo = "N/D";
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+            if (am != null) {
+                am.getMemoryInfo(mi);
+                long freeMb = mi.availMem / (1024L * 1024L);
+                long totalMb = mi.totalMem / (1024L * 1024L);
+                ramInfo = freeMb + " MB libres / " + totalMb + " MB";
+            }
+        } catch (Exception ignored) {}
+
+        String battInfo = "N/D";
+        try {
+            Intent batt = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (batt != null) {
+                int lvl = batt.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int scale = batt.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                if (lvl >= 0 && scale > 0) battInfo = ((lvl * 100) / scale) + "%";
+            }
+        } catch (Exception ignored) {}
+
+        boolean a11yOn = (DevAccessibilityService.instance != null);
+        String msg = "Batería: " + battInfo + "   |   RAM: " + ramInfo + "\n"
+                + "Accesibilidad Termux Dev: " + (a11yOn ? "ACTIVA" : "INACTIVA");
+
+        String[] opts = new String[]{
+            "💬 AutoResponder (Configurar / Activar)",
+            "✦ Asistente IA",
+            "🖥 Servidor X11 / Linux",
+            "📁 Gestor de Archivos",
+            "♿ Ajustes de Accesibilidad",
+            "⌨ Cambiar Teclado (Teclado Dev)",
+            "★ Personalizar Escritorio",
+            ">_ Abrir Terminal Termux"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Centro de Control • Termux Dev\n" + msg)
+                .setItems(opts, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) openAutoReply();
+                        else if (which == 1) openAi();
+                        else if (which == 2) openLinux();
+                        else if (which == 3) openFiles();
+                        else if (which == 4) {
+                            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                            catch (Exception e) { note("No se pudo abrir accesibilidad"); }
+                        } else if (which == 5) {
+                            try {
+                                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                                if (imm != null) imm.showInputMethodPicker();
+                            } catch (Exception e) { note("No se pudo abrir selector de teclado"); }
+                        } else if (which == 6) showPersonalize();
+                        else if (which == 7) openTerminal();
+                    }
+                })
+                .setNegativeButton("Cerrar", null)
+                .show();
+    }
+
+    private void runSpotlightCommand(String raw) {
+        String q = raw == null ? "" : raw.trim();
+        if (q.isEmpty()) return;
+        if (q.startsWith(">")) {
+            String cmd = q.substring(1).trim();
+            if (cmd.isEmpty()) return;
+            try {
+                File f = new File(devDir(), "spotlight_cmd.sh");
+                FileOutputStream out = new FileOutputStream(f);
+                out.write((cmd + "\n").getBytes("UTF-8"));
+                out.close();
+                note("Orden enviada a Termux: " + cmd);
+                openTerminal();
+            } catch (Exception e) {
+                note("Error al guardar orden: " + e.getMessage());
+            }
+        } else if (q.startsWith("?")) {
+            String prompt = q.substring(1).trim();
+            if (prompt.isEmpty()) return;
+            try {
+                File f = new File(devDir(), "ia_prefill.txt");
+                FileOutputStream out = new FileOutputStream(f);
+                out.write(prompt.getBytes("UTF-8"));
+                out.close();
+            } catch (Exception ignored) {}
+            openAi();
+        } else {
+            String low = q.toLowerCase(Locale.ROOT);
+            for (AppEntry a : all) {
+                if (a.label != null && a.label.toLowerCase(Locale.ROOT).contains(low)) {
+                    launchEntry(a);
+                    return;
+                }
+            }
+            note("Sin coincidencias para: " + q);
+        }
+    }
 
     private void iosSetup() {
         if ("0".equals(confRaw("iphone", "1"))) return;
@@ -2765,6 +2899,27 @@ public class HomeActivity extends Activity {
         bar.setVisibility(View.GONE);
         desktop.setVisibility(View.GONE);
         final int w = getResources().getDisplayMetrics().widthPixels;
+
+        iosTopNav = new LinearLayout(this);
+        iosTopNav.setOrientation(LinearLayout.HORIZONTAL);
+        iosTopNav.setPadding(dp(12), dp(8), dp(12), dp(4));
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pillLp.setMargins(dp(3), 0, dp(3), 0);
+        iosTopNav.addView(makeTopPill("🏠 Inicio", true, new View.OnClickListener() {
+            @Override public void onClick(View v) { if (iosMainScroll != null) iosMainScroll.smoothScrollTo(0, 0); }
+        }), pillLp);
+        iosTopNav.addView(makeTopPill("✦ IA", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { openAi(); }
+        }), pillLp);
+        iosTopNav.addView(makeTopPill("💬 Auto", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { openAutoReply(); }
+        }), pillLp);
+        iosTopNav.addView(makeTopPill("⚙ Control", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { showControlCenter(); }
+        }), pillLp);
+        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        root.addView(iosTopNav, 0, topLp);
+
         iosPager = new HorizontalScrollView(this) {
             private float x, y;
             @Override
@@ -2779,11 +2934,13 @@ public class HomeActivity extends Activity {
                     if (iosMainScroll != null && iosMainScroll.getScrollY() == 0
                             && dy > dp(110) && dy > 2 * Math.abs(dx)) {
                         if (x < w / 3f) iosSystem(4);
-                        else if (x > w * 2 / 3f) iosSystem(5);
+                        else if (x > w * 2 / 3f) showControlCenter();
                         else showStart();
                     } else if (Math.abs(dx) > dp(65) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
-                        openAi();
-                        if (dx > 0) {
+                        if (dx < 0) {
+                            openAi();
+                        } else {
+                            openAutoReply();
                             overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
                         }
                     }
@@ -2796,8 +2953,64 @@ public class HomeActivity extends Activity {
         iosRow = new LinearLayout(this);
         iosPager.addView(iosRow, new ViewGroup.LayoutParams(w, -1));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -1);
-        lp.bottomMargin = dp(132);
-        root.addView(iosPager, 0, lp);
+        lp.topMargin = dp(44);
+        lp.bottomMargin = dp(186);
+        root.addView(iosPager, 1, lp);
+
+        iosSearchBar = new LinearLayout(this);
+        iosSearchBar.setOrientation(LinearLayout.HORIZONTAL);
+        iosSearchBar.setGravity(Gravity.CENTER_VERTICAL);
+        iosSearchBar.setPadding(dp(12), dp(2), dp(8), dp(2));
+        GradientDrawable sbBg = new GradientDrawable();
+        sbBg.setColor(0x88141821);
+        sbBg.setCornerRadius(dp(22));
+        iosSearchBar.setBackground(sbBg);
+
+        iosSearchInput = new EditText(this);
+        iosSearchInput.setHint("Buscar app, > comando, ? IA");
+        iosSearchInput.setHintTextColor(0xBBCCCCCC);
+        iosSearchInput.setTextColor(Color.WHITE);
+        iosSearchInput.setTextSize(13f);
+        iosSearchInput.setSingleLine(true);
+        iosSearchInput.setBackgroundColor(Color.TRANSPARENT);
+        iosSearchInput.setImeOptions(EditorInfo.IME_ACTION_GO);
+        iosSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                iosFilterQuery = s == null ? "" : s.toString().trim();
+                iosRenderGridOnly();
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        iosSearchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                    runSpotlightCommand(v.getText().toString());
+                    return true;
+                }
+                return false;
+            }
+        });
+        iosSearchBar.addView(iosSearchInput, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+        TextView clearBtn = new TextView(this);
+        clearBtn.setText("✕");
+        clearBtn.setTextColor(Color.WHITE);
+        clearBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                iosSearchInput.setText("");
+                iosFilterQuery = "";
+                iosRenderGridOnly();
+            }
+        });
+        iosSearchBar.addView(clearBtn);
+
+        FrameLayout.LayoutParams sbLp = new FrameLayout.LayoutParams(-1, dp(44), Gravity.BOTTOM);
+        sbLp.setMargins(dp(16), 0, dp(16), dp(134));
+        root.addView(iosSearchBar, 2, sbLp);
 
         iosDock = new LinearLayout(this);
         GradientDrawable g = new GradientDrawable();
@@ -2807,7 +3020,7 @@ public class HomeActivity extends Activity {
         iosDock.setPadding(dp(8), dp(12), dp(8), dp(8));
         FrameLayout.LayoutParams d = new FrameLayout.LayoutParams(-1, dp(98), Gravity.BOTTOM);
         d.setMargins(dp(12), 0, dp(12), dp(28));
-        root.addView(iosDock, 1, d);
+        root.addView(iosDock, 3, d);
 
         iosToday = new LinearLayout(this);
         iosToday.setOrientation(LinearLayout.VERTICAL);
@@ -2821,7 +3034,7 @@ public class HomeActivity extends Activity {
         iosMainScroll.setVerticalScrollBarEnabled(false);
         iosMainCol = new LinearLayout(this);
         iosMainCol.setOrientation(LinearLayout.VERTICAL);
-        iosMainCol.setPadding(dp(8), dp(12), dp(8), dp(24));
+        iosMainCol.setPadding(dp(8), dp(6), dp(8), dp(24));
         iosMainScroll.addView(iosMainCol, new ViewGroup.LayoutParams(-1, -2));
         iosRow.addView(iosMainScroll, new LinearLayout.LayoutParams(w, -1));
 
@@ -2927,17 +3140,49 @@ public class HomeActivity extends Activity {
         return e;
     }
 
-    private void iosRender() {
-        if (iosPager == null || iosMainCol == null) return;
+    private void iosRenderGridOnly() {
+        if (iosMainCol == null) return;
         if (iosToday.getParent() != null) ((ViewGroup) iosToday.getParent()).removeView(iosToday);
         iosMainCol.removeAllViews();
+
+        List<AppEntry> items = new ArrayList<AppEntry>(desk);
+        for (AppEntry a : all) {
+            if (!isOnDesktop(a.token) && folderOf(a.token) == null) items.add(a);
+        }
+        int dockApps = Math.min(3, items.size());
+
+        String q = iosFilterQuery == null ? "" : iosFilterQuery.toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) {
+            iosMainCol.addView(iosToday, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        List<AppEntry> gridItems = new ArrayList<AppEntry>();
+        AppEntry[] sys = new AppEntry[]{
+            iosShortcut("x:ia", "Asistente IA", "\u2726", "#6B4FD8"),
+            iosShortcut("x:auto", "AutoResponder", "\uD83D\uDCAC", "#1F9D55"),
+            iosShortcut("x:files", "Archivos", "\uD83D\uDCC1", "#D98A00"),
+            iosShortcut("x:linux", "Linux", "\uD83D\uDC27", "#3B3B3B")
+        };
+        for (AppEntry s : sys) {
+            if (q.isEmpty() || s.label.toLowerCase(Locale.ROOT).contains(q)) gridItems.add(s);
+        }
+        List<AppEntry> pool = q.isEmpty() ? items.subList(dockApps, items.size()) : all;
+        for (AppEntry a : pool) {
+            if (q.isEmpty() || (a.label != null && a.label.toLowerCase(Locale.ROOT).contains(q))) {
+                gridItems.add(a);
+            }
+        }
+        iosGrid(iosMainCol, gridItems);
+    }
+
+    private void iosRender() {
+        if (iosPager == null || iosMainCol == null) return;
         iosDock.removeAllViews();
 
         List<AppEntry> items = new ArrayList<AppEntry>(desk);
         for (AppEntry a : all) {
             if (!isOnDesktop(a.token) && folderOf(a.token) == null) items.add(a);
         }
-
         int dockApps = Math.min(3, items.size());
         for (int i = 0; i < dockApps; i++) {
             iosDock.addView(iosTile(items.get(i), false), new LinearLayout.LayoutParams(0, -2, 1f));
@@ -2945,17 +3190,7 @@ public class HomeActivity extends Activity {
         iosDock.addView(iosTile(iosShortcut("x:custom", "Personalizar", "\u2605", "#5A6472"), false),
                 new LinearLayout.LayoutParams(0, -2, 1f));
 
-        iosMainCol.addView(iosToday, new LinearLayout.LayoutParams(-1, -2));
-
-        List<AppEntry> gridItems = new ArrayList<AppEntry>();
-        gridItems.add(iosShortcut("x:ia", "Asistente IA", "\u2726", "#6B4FD8"));
-        gridItems.add(iosShortcut("x:auto", "AutoResponder", "\uD83D\uDCAC", "#1F9D55"));
-        gridItems.add(iosShortcut("x:files", "Archivos", "\uD83D\uDCC1", "#D98A00"));
-        gridItems.add(iosShortcut("x:linux", "Linux", "\uD83D\uDC27", "#3B3B3B"));
-        for (int i = dockApps; i < items.size(); i++) {
-            gridItems.add(items.get(i));
-        }
-        iosGrid(iosMainCol, gridItems);
+        iosRenderGridOnly();
         iosGo(0);
     }
 

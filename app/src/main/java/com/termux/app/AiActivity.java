@@ -1,4 +1,6 @@
 package com.termux.app;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.HorizontalScrollView;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -65,6 +67,256 @@ import java.util.regex.Pattern;
 public class AiActivity extends Activity {
 
     private float swipeStartX, swipeStartY;
+    private boolean proBarAttached = false;
+
+    private int aiDp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private EditText findFirstEditText(View v) {
+        if (v instanceof EditText) return (EditText) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                EditText found = findFirstEditText(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void collectScreenTexts(AccessibilityNodeInfo node, StringBuilder sb, int depth) {
+        if (node == null || depth > 12 || sb.length() > 2800) return;
+        CharSequence t = node.getText();
+        CharSequence d = node.getContentDescription();
+        if (t != null && t.toString().trim().length() > 0) {
+            sb.append("- ").append(t.toString().trim()).append("\n");
+        } else if (d != null && d.toString().trim().length() > 0) {
+            sb.append("- [").append(d.toString().trim()).append("]\n");
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectScreenTexts(node.getChild(i), sb, depth + 1);
+        }
+    }
+
+    private void collectAllTexts(View v, StringBuilder sb) {
+        if (v instanceof TextView && !(v instanceof EditText)) {
+            CharSequence t = ((TextView) v).getText();
+            if (t != null && t.toString().trim().length() > 0) {
+                sb.append(t.toString().trim()).append("\n\n");
+            }
+        } else if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                collectAllTexts(vg.getChildAt(i), sb);
+            }
+        }
+    }
+
+    private void captureScreenToAi() {
+        DevAccessibilityService svc = DevAccessibilityService.instance;
+        if (svc == null) {
+            Toast.makeText(this, "Activa Accesibilidad Termux Dev primero", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            AccessibilityNodeInfo rootNode = svc.getRootInActiveWindow();
+            StringBuilder sb = new StringBuilder();
+            collectScreenTexts(rootNode, sb, 0);
+            String txt = sb.toString().trim();
+            if (txt.isEmpty()) {
+                Toast.makeText(this, "No se detectó texto en la ventana activa", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            File dir = new File(new File(getFilesDir(), "home"), ".termux-dev");
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, "pantalla_actual.txt");
+            FileOutputStream fos = new FileOutputStream(out);
+            fos.write(txt.getBytes("UTF-8"));
+            fos.close();
+
+            EditText et = findFirstEditText(getWindow().getDecorView());
+            if (et != null) {
+                et.setText("Analiza lo que hay en pantalla (~/.termux-dev/pantalla_actual.txt):\n" + txt);
+                et.setSelection(et.getText().length());
+            }
+            Toast.makeText(this, "Pantalla capturada (" + txt.length() + " caracteres)", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Error leyendo pantalla: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openChatHistoryDialog() {
+        try {
+            final File chatDir = new File(new File(new File(getFilesDir(), "home"), ".termux-dev"), "chats");
+            if (!chatDir.exists()) chatDir.mkdirs();
+
+            StringBuilder dump = new StringBuilder();
+            collectAllTexts(getWindow().getDecorView(), dump);
+            if (dump.length() > 40) {
+                String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                File snap = new File(chatDir, "chat_" + stamp + ".txt");
+                FileOutputStream fos = new FileOutputStream(snap);
+                fos.write(dump.toString().getBytes("UTF-8"));
+                fos.close();
+            }
+
+            final File[] files = chatDir.listFiles();
+            if (files == null || files.length == 0) {
+                Toast.makeText(this, "Aún no hay chats guardados", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            java.util.Arrays.sort(files);
+            final String[] names = new String[files.length];
+            for (int i = 0; i < files.length; i++) {
+                names[i] = files[files.length - 1 - i].getName();
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Historial de Chats Guardados")
+                    .setItems(names, new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            try {
+                                File sel = new File(chatDir, names[which]);
+                                byte[] data = new byte[(int) Math.min(sel.length(), 16384)];
+                                FileInputStream fis = new FileInputStream(sel);
+                                int n = fis.read(data);
+                                fis.close();
+                                String content = n > 0 ? new String(data, 0, n, "UTF-8") : "";
+                                new AlertDialog.Builder(AiActivity.this)
+                                        .setTitle(names[which])
+                                        .setMessage(content)
+                                        .setPositiveButton("Cerrar", null)
+                                        .show();
+                            } catch (Exception ignored) {}
+                        }
+                    })
+                    .setNegativeButton("Cerrar", null)
+                    .show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Error en historial: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private TextView makeAiChip(String label, int bgColor, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(12f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setPadding(aiDp(10), aiDp(6), aiDp(10), aiDp(6));
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(aiDp(14));
+        g.setColor(bgColor);
+        tv.setBackground(g);
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    @Override
+    protected void onPostCreate(Bundle savedInstanceState) {
+        super.onPostCreate(savedInstanceState);
+        if (proBarAttached) return;
+        ViewGroup content = (ViewGroup) findViewById(android.R.id.content);
+        if (content != null && content.getChildCount() > 0) {
+            View orig = content.getChildAt(0);
+            content.removeView(orig);
+
+            LinearLayout wrapper = new LinearLayout(this);
+            wrapper.setOrientation(LinearLayout.VERTICAL);
+            wrapper.setBackgroundColor(Color.parseColor("#0F1419"));
+
+            LinearLayout topBar = new LinearLayout(this);
+            topBar.setOrientation(LinearLayout.HORIZONTAL);
+            topBar.setPadding(aiDp(8), aiDp(8), aiDp(8), aiDp(4));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(aiDp(2), 0, aiDp(2), 0);
+
+            topBar.addView(makeAiChip("🏠 Inicio", Color.parseColor("#263340"), new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Intent i = new Intent(AiActivity.this, HomeActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(i);
+                }
+            }), lp);
+            topBar.addView(makeAiChip("✦ IA", Color.parseColor("#6B4FD8"), new View.OnClickListener() {
+                @Override public void onClick(View v) {}
+            }), lp);
+            topBar.addView(makeAiChip("💬 Auto", Color.parseColor("#263340"), new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Intent i = new Intent(AiActivity.this, AutoReplyActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(i);
+                }
+            }), lp);
+            topBar.addView(makeAiChip("👁 Pantalla", Color.parseColor("#1F6FEB"), new View.OnClickListener() {
+                @Override public void onClick(View v) { captureScreenToAi(); }
+            }), lp);
+            topBar.addView(makeAiChip("📂 Chats", Color.parseColor("#263340"), new View.OnClickListener() {
+                @Override public void onClick(View v) { openChatHistoryDialog(); }
+            }), lp);
+            wrapper.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
+
+            HorizontalScrollView macroScroll = new HorizontalScrollView(this);
+            macroScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout macroRow = new LinearLayout(this);
+            macroRow.setOrientation(LinearLayout.HORIZONTAL);
+            macroRow.setPadding(aiDp(8), aiDp(2), aiDp(8), aiDp(6));
+            String[][] macros = new String[][]{
+                {"🖥 Arrancar X11", "Arranca el servidor grafico X11 con tdev x11 y verifica que este activo"},
+                {"📦 Estado Git", "Revisa el estado git en ~/termux-launcher y dime si hay cambios pendientes"},
+                {"🧹 Espacio Disco", "Muestra el espacio libre en disco con df -h y limpia archivos temporales seguros"},
+                {"🌐 Red y Puertos", "Verifica la conexion a internet y los puertos locales activos"},
+                {"🔋 RAM y Sistema", "Revisa la memoria RAM libre y procesos activos en Termux"}
+            };
+            for (final String[] m : macros) {
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2);
+                mlp.setMargins(aiDp(3), 0, aiDp(3), 0);
+                macroRow.addView(makeAiChip(m[0], Color.parseColor("#1A222B"), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        EditText et = findFirstEditText(getWindow().getDecorView());
+                        if (et != null) {
+                            et.setText(m[1]);
+                            et.setSelection(et.getText().length());
+                        }
+                    }
+                }), mlp);
+            }
+            macroScroll.addView(macroRow);
+            wrapper.addView(macroScroll, new LinearLayout.LayoutParams(-1, -2));
+
+            wrapper.addView(orig, new LinearLayout.LayoutParams(-1, 0, 1f));
+            content.addView(wrapper, new ViewGroup.LayoutParams(-1, -1));
+            proBarAttached = true;
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        try {
+            File f = new File(new File(new File(getFilesDir(), "home"), ".termux-dev"), "ia_prefill.txt");
+            if (f.exists()) {
+                byte[] b = new byte[(int) Math.min(f.length(), 8192)];
+                FileInputStream fis = new FileInputStream(f);
+                int n = fis.read(b);
+                fis.close();
+                f.delete();
+                if (n > 0) {
+                    final String q = new String(b, 0, n, "UTF-8").trim();
+                    ui.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            EditText et = findFirstEditText(getWindow().getDecorView());
+                            if (et != null && !q.isEmpty()) {
+                                et.setText(q);
+                                et.setSelection(et.getText().length());
+                            }
+                        }
+                    }, 150);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
@@ -77,10 +329,13 @@ public class AiActivity extends Activity {
             float minSwipe = 75f * getResources().getDisplayMetrics().density;
             if (Math.abs(dx) > minSwipe && Math.abs(dx) > Math.abs(dy) * 1.6f) {
                 if (dx < 0) {
-                    startActivity(new Intent(this, AutoReplyActivity.class));
-                    finish();
+                    Intent i = new Intent(this, AutoReplyActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(i);
                 } else {
-                    finish();
+                    Intent i = new Intent(this, HomeActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
                 }
                 return true;
@@ -88,6 +343,8 @@ public class AiActivity extends Activity {
         }
         return super.dispatchTouchEvent(ev);
     }
+
+
 
 
     private static final String[] PROVIDERS = {"openai", "gemini", "claude", "nvidia", "openrouter"};
