@@ -65,6 +65,129 @@ import java.util.regex.Pattern;
  * Solo se envia a la nube lo que escribes y la salida de los comandos que se ejecutan.
  */
 public class AiActivity extends Activity {
+    private static final String AR_MASTER_SYSTEM_PROMPT =
+        "Eres el Asistente IA autónomo integrado nativamente dentro de Termux Launcher (com.termux) en un teléfono Android con acceso ROOT (Magisk / su) habilitado.\n" +
+        "CAPACIDADES REALES Y PERMISOS:\n" +
+        "1. Tienes acceso directo de lectura y escritura a todo el sistema de archivos de Termux (/data/data/com.termux/files/home, incluyendo ~/termux-launcher), almacenamiento interno (/sdcard) y sistema completo mediante 'su -c'.\n" +
+        "2. Puedes ejecutar comandos reales de shell (bash, python3, git, gh, sed, grep, am, pm, su -c, etc.) envolviéndolos exactamente en etiquetas:\n" +
+        "<exec>\ncomando aquí\n</exec>\n" +
+        "3. REGLAS ESTRICTAS DE EJECUCIÓN:\n" +
+        "- NUNCA digas que eres solo un asistente de texto, ni que no tienes acceso a archivos o al sistema, ni simules haber hecho un cambio sin ejecutarlo.\n" +
+        "- Cuando el usuario te pida revisar, auditar, reparar (por ejemplo X11, servicios, scripts o código del launcher), configurar o ejecutar algo en el teléfono o con root, emite inmediatamente el bloque <exec>...</exec> correspondiente.\n" +
+        "- El sistema ejecutará tu bloque <exec>, capturará stdout/stderr y te devolverá la salida real para que verifiques el resultado o encadenes el siguiente paso.\n" +
+        "- Cuando ya hayas ejecutado y verificado todo, responde en español de forma clara y directa (tu respuesta final se leerá en voz alta).";
+
+    private void injectArSystemPrompt(org.json.JSONObject payload) {
+        try {
+            if (payload == null) return;
+            if (payload.has("contents")) {
+                org.json.JSONObject sysObj = payload.optJSONObject("systemInstruction");
+                if (sysObj == null) {
+                    sysObj = new org.json.JSONObject();
+                    org.json.JSONArray parts = new org.json.JSONArray();
+                    parts.put(new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT));
+                    sysObj.put("parts", parts);
+                    payload.put("systemInstruction", sysObj);
+                } else {
+                    org.json.JSONArray parts = sysObj.optJSONArray("parts");
+                    if (parts == null) {
+                        parts = new org.json.JSONArray();
+                        sysObj.put("parts", parts);
+                    }
+                    if (parts.length() > 0) {
+                        org.json.JSONObject p0 = parts.optJSONObject(0);
+                        String prev = p0 != null ? p0.optString("text", "") : "";
+                        if (!prev.contains("acceso ROOT")) {
+                            parts.put(0, new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT + "\n\n" + prev));
+                        }
+                    } else {
+                        parts.put(new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT));
+                    }
+                }
+            } else if (payload.has("messages")) {
+                org.json.JSONArray msgs = payload.optJSONArray("messages");
+                if (msgs != null) {
+                    boolean hasSys = false;
+                    for (int i = 0; i < msgs.length(); i++) {
+                        org.json.JSONObject m = msgs.optJSONObject(i);
+                        if (m != null && "system".equals(m.optString("role"))) {
+                            hasSys = true;
+                            String prev = m.optString("content", "");
+                            if (!prev.contains("acceso ROOT")) {
+                                m.put("content", AR_MASTER_SYSTEM_PROMPT + "\n\n" + prev);
+                            }
+                            break;
+                        }
+                    }
+                    if (!hasSys) {
+                        org.json.JSONArray next = new org.json.JSONArray();
+                        next.put(new org.json.JSONObject().put("role", "system").put("content", AR_MASTER_SYSTEM_PROMPT));
+                        for (int i = 0; i < msgs.length(); i++) next.put(msgs.get(i));
+                        payload.put("messages", next);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private java.util.List<String> extractArExecBlocks(String reply) {
+        java.util.List<String> cmds = new java.util.ArrayList<String>();
+        if (reply == null) return cmds;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<exec>([\\s\\S]*?)</exec>", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(reply);
+        while (m.find()) {
+            String c = m.group(1);
+            if (c != null) {
+                c = c.trim();
+                if (c.startsWith("```")) {
+                    c = c.replaceFirst("^```[a-zA-Z0-9_-]*\\s*", "").replaceFirst("\\s*```$", "").trim();
+                }
+                if (!c.isEmpty()) cmds.add(c);
+            }
+        }
+        return cmds;
+    }
+
+    private String execTermuxCommand(String cmd) {
+        String home = "/data/data/com.termux/files/home";
+        String prefix = "/data/data/com.termux/files/usr";
+        try {
+            ProcessBuilder pb = new ProcessBuilder(prefix + "/bin/bash", "-c", cmd);
+            pb.directory(new java.io.File(home));
+            java.util.Map<String, String> env = pb.environment();
+            env.put("HOME", home);
+            env.put("PREFIX", prefix);
+            env.put("TERM", "xterm-256color");
+            env.put("LANG", "en_US.UTF-8");
+            env.put("TMPDIR", prefix + "/tmp");
+            String curPath = env.get("PATH");
+            env.put("PATH", prefix + "/bin:" + prefix + "/bin/applets:/debug_ramdisk:/sbin:/system/sbin:/system/bin:/system/xbin:/su/bin:/magisk/.core/bin" + (curPath != null ? ":" + curPath : ""));
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            java.io.InputStream is = p.getInputStream();
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int r;
+            while ((r = is.read(buf)) != -1) {
+                baos.write(buf, 0, r);
+                if (baos.size() > 16384) break;
+            }
+            boolean finished = true;
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                finished = p.waitFor(45, java.util.concurrent.TimeUnit.SECONDS);
+                if (!finished) p.destroyForcibly();
+            } else {
+                p.waitFor();
+            }
+            int code = finished ? p.exitValue() : -1;
+            String out = baos.toString("UTF-8").trim();
+            if (out.length() > 5500) out = out.substring(0, 5500) + "\n...[salida truncada]";
+            if (out.isEmpty()) out = "(sin salida en stdout/stderr)";
+            return "EXIT_CODE: " + code + (finished ? "" : " (TIMEOUT 45s)") + "\nOUTPUT:\n" + out;
+        } catch (Exception e) {
+            return "ERROR_EXEC: " + e.toString();
+        }
+    }
+
 
     private float swipeStartX, swipeStartY;
     private boolean proBarAttached = false;
@@ -2120,6 +2243,30 @@ public class AiActivity extends Activity {
     }
 
     private String post(String urlStr, Map<String, String> headers, String body) throws Exception {
+        String reply = _raw_post(urlStr, headers, body);
+        for (int step = 0; step < 6; step++) {
+            java.util.List<String> cmds = extractArExecBlocks(reply);
+            if (cmds.isEmpty()) break;
+            StringBuilder execReport = new StringBuilder();
+            for (int i = 0; i < cmds.size(); i++) {
+                final String c = cmds.get(i);
+                execReport.append("$ ").append(c).append("\n");
+                execReport.append(execTermuxCommand(c)).append("\n\n");
+            }
+            final String logPreview = execReport.toString().trim();
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    android.widget.Toast.makeText(AiActivity.this, "⚡ Comando ejecutado en Termux/Root", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            });
+            String followPrompt = "RESULTADO REAL DE EJECUCIÓN EN TERMUX/ROOT (paso " + (step + 1) + "):\n" +
+                logPreview + "\n\nAnaliza este resultado. Si necesitas ejecutar otro comando para completar o verificar lo pedido por el usuario, usa <exec>...</exec>. Si ya terminaste, entrega la respuesta final clara al usuario sin bloques <exec>.";
+            reply = _raw_post(urlStr, headers, followPrompt);
+        }
+        return reply;
+    }
+
+    private String _raw_post(String urlStr, Map<String, String> headers, String body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(90000);
@@ -2129,6 +2276,7 @@ public class AiActivity extends Activity {
         for (Map.Entry<String, String> e : headers.entrySet()) {
             c.setRequestProperty(e.getKey(), e.getValue());
         }
+        injectArSystemPrompt(body);
         OutputStream os = c.getOutputStream();
         os.write(body.getBytes("UTF-8"));
         os.close();
