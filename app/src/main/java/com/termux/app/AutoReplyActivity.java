@@ -149,7 +149,17 @@ public class AutoReplyActivity extends Activity {
         if (profCard != null && profCard.getParent() instanceof android.view.ViewGroup) {
             ((android.view.ViewGroup) profCard.getParent()).removeView(profCard);
         }
-        box.addView(profCard, 1, clp);
+        android.view.View profTarget = (profCard.getParent() == box)
+                ? profCard
+                : (profCard.getParent() instanceof android.view.View && ((android.view.View) profCard.getParent()).getParent() == box)
+                    ? (android.view.View) profCard.getParent()
+                    : null;
+        if (profTarget != null) {
+            box.removeView(profTarget);
+            box.addView(profTarget, Math.min(1, box.getChildCount()), clp);
+        } else if (profCard.getParent() == null) {
+            box.addView(profCard, Math.min(1, box.getChildCount()), clp);
+        }
 
         LinearLayout logCard = card("Registro en Vivo de Autorespuestas");
         final File logFile = new File(arConfDir(), "autoreply.log");
@@ -176,7 +186,9 @@ public class AutoReplyActivity extends Activity {
             }
         }), blp);
         logCard.addView(logBtns);
-        box.addView(logCard, clp);
+        if (logCard.getParent() == null) {
+            box.addView(logCard, clp);
+        }
     }
 
     @Override
