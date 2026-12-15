@@ -3,9 +3,10 @@ set -euo pipefail
 
 REPO_DIR="$HOME/termux-launcher"
 AI_FILE="$REPO_DIR/app/src/main/java/com/termux/app/AiActivity.java"
-DIAG_FILE="$HOME/storage/shared/Download/diagnostico_x11_ia.txt"
+DEST="$HOME/storage/shared/Download"
+DIAG_FILE="$DEST/diagnostico_x11_ia.txt"
 
-mkdir -p "$(dirname "$DIAG_FILE")" "${TMPDIR:-$PREFIX/tmp}"
+mkdir -p "$DEST" "${TMPDIR:-$PREFIX/tmp}"
 cp -f "$AI_FILE" "${TMPDIR:-$PREFIX/tmp}/AiActivity.java.bak"
 cd "$REPO_DIR"
 
@@ -13,7 +14,7 @@ cd "$REPO_DIR"
   echo "=== REFERENCIAS X11 EN EL LAUNCHER ==="
   grep -rn -i -E "x11|lorie|xserver|DISPLAY" app/src/main/ || true
   echo ""
-  echo "=== AiActivity.java COMPLETO ==="
+  echo "=== AiActivity.java ORIGINAL (c161185) ==="
   nl -ba "$AI_FILE"
 } > "$DIAG_FILE"
 
@@ -24,29 +25,65 @@ path = sys.argv[1]
 with open(path, "r", encoding="utf-8") as f:
     src = f.read()
 
-if "execTermuxCommand" in src:
-    print("El motor de ejecución y root ya está integrado en AiActivity.java.")
-    sys.exit(0)
-
 cls_match = re.search(r'public\s+class\s+AiActivity\s+extends\s+Activity\s*\{', src)
 assert cls_match, "No se encontró declaración de AiActivity"
 
-agent_helpers = r'''
+agent_and_tts_helpers = r'''
+    private android.speech.tts.TextToSpeech arTts;
+    private boolean arTtsReady = false;
+    private boolean arVoiceEnabled = true;
+
+    private void initArTts() {
+        try {
+            arVoiceEnabled = getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).getBoolean("enabled", true);
+        } catch (Exception ignored) {}
+        arTts = new android.speech.tts.TextToSpeech(this, new android.speech.tts.TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                if (status == android.speech.tts.TextToSpeech.SUCCESS && arTts != null) {
+                    int res = arTts.setLanguage(new java.util.Locale("es", "CO"));
+                    if (res == android.speech.tts.TextToSpeech.LANG_MISSING_DATA || res == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+                        arTts.setLanguage(new java.util.Locale("es", "ES"));
+                    }
+                    arTtsReady = true;
+                }
+            }
+        });
+    }
+
+    private void speakArReply(String raw) {
+        if (!arVoiceEnabled || arTts == null || !arTtsReady || raw == null) return;
+        String clean = raw.replaceAll("```[\\s\\S]*?```", " código en pantalla. ")
+                          .replaceAll("<exec>[\\s\\S]*?</exec>", " ")
+                          .replaceAll("[*#_`>]", " ")
+                          .replaceAll("https?://\\S+", " enlace ")
+                          .replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty() || clean.startsWith("No pude hablar con la IA:")) return;
+        if (clean.length() > 950) clean = clean.substring(0, 950);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ai_reply");
+        } else {
+            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null);
+        }
+    }
+
     private static final String AR_MASTER_SYSTEM_PROMPT =
         "Eres el Asistente IA autónomo integrado nativamente dentro de Termux Launcher (com.termux) en un teléfono Android con acceso ROOT (Magisk / su) habilitado.\n" +
         "CAPACIDADES REALES Y PERMISOS:\n" +
         "1. Tienes acceso directo de lectura y escritura a todo el sistema de archivos de Termux (/data/data/com.termux/files/home, incluyendo ~/termux-launcher), almacenamiento interno (/sdcard) y sistema completo mediante 'su -c'.\n" +
         "2. Puedes ejecutar comandos reales de shell (bash, python3, git, gh, sed, grep, am, pm, su -c, etc.) envolviéndolos exactamente en etiquetas:\n" +
         "<exec>\ncomando aquí\n</exec>\n" +
-        "3. REGLAS ESTRICTAS DE EJECUCIÓN:\n" +
+        "3. Tu respuesta final se reproduce automáticamente en voz alta por el altavoz mediante TextToSpeech nativo de Android.\n" +
+        "4. REGLAS ESTRICTAS DE EJECUCIÓN:\n" +
         "- NUNCA digas que eres solo un asistente de texto, ni que no tienes acceso a archivos o al sistema, ni simules haber hecho un cambio sin ejecutarlo.\n" +
         "- Cuando el usuario te pida revisar, auditar, reparar (por ejemplo X11, servicios, scripts o código del launcher), configurar o ejecutar algo en el teléfono o con root, emite inmediatamente el bloque <exec>...</exec> correspondiente.\n" +
         "- El sistema ejecutará tu bloque <exec>, capturará stdout/stderr y te devolverá la salida real para que verifiques el resultado o encadenes el siguiente paso.\n" +
-        "- Cuando ya hayas ejecutado y verificado todo, responde en español de forma clara y directa (tu respuesta final se leerá en voz alta).";
+        "- Cuando ya hayas ejecutado y verificado todo, responde en español de forma clara y directa sin bloques <exec>.";
 
-    private void injectArSystemPrompt(org.json.JSONObject payload) {
+    private String injectArSystemPrompt(String rawBody) {
+        if (rawBody == null) return null;
         try {
-            if (payload == null) return;
+            org.json.JSONObject payload = new org.json.JSONObject(rawBody);
             if (payload.has("contents")) {
                 org.json.JSONObject sysObj = payload.optJSONObject("systemInstruction");
                 if (sysObj == null) {
@@ -71,6 +108,7 @@ agent_helpers = r'''
                         parts.put(new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT));
                     }
                 }
+                return payload.toString();
             } else if (payload.has("messages")) {
                 org.json.JSONArray msgs = payload.optJSONArray("messages");
                 if (msgs != null) {
@@ -93,14 +131,76 @@ agent_helpers = r'''
                         payload.put("messages", next);
                     }
                 }
+                return payload.toString();
             }
         } catch (Exception ignored) {}
+        return rawBody;
+    }
+
+    private String extractArAssistantText(String rawResp) {
+        if (rawResp == null) return "";
+        String t = rawResp.trim();
+        if (t.startsWith("{")) {
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject(t);
+                org.json.JSONArray cands = obj.optJSONArray("candidates");
+                if (cands != null && cands.length() > 0) {
+                    org.json.JSONObject content = cands.getJSONObject(0).optJSONObject("content");
+                    if (content != null) {
+                        org.json.JSONArray parts = content.optJSONArray("parts");
+                        if (parts != null && parts.length() > 0) {
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < parts.length(); i++) {
+                                sb.append(parts.getJSONObject(i).optString("text", ""));
+                            }
+                            if (sb.length() > 0) return sb.toString();
+                        }
+                    }
+                }
+                org.json.JSONArray choices = obj.optJSONArray("choices");
+                if (choices != null && choices.length() > 0) {
+                    org.json.JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
+                    if (msg != null) {
+                        String c = msg.optString("content", "");
+                        if (!c.isEmpty()) return c;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return rawResp;
+    }
+
+    private String buildNextArAgentBody(String currentBody, String assistantText, String followPrompt) {
+        if (currentBody == null) return followPrompt;
+        try {
+            org.json.JSONObject payload = new org.json.JSONObject(currentBody);
+            if (payload.has("contents")) {
+                org.json.JSONArray contents = payload.getJSONArray("contents");
+                org.json.JSONObject modelTurn = new org.json.JSONObject();
+                modelTurn.put("role", "model");
+                modelTurn.put("parts", new org.json.JSONArray().put(new org.json.JSONObject().put("text", assistantText)));
+                contents.put(modelTurn);
+
+                org.json.JSONObject userTurn = new org.json.JSONObject();
+                userTurn.put("role", "user");
+                userTurn.put("parts", new org.json.JSONArray().put(new org.json.JSONObject().put("text", followPrompt)));
+                contents.put(userTurn);
+                return payload.toString();
+            } else if (payload.has("messages")) {
+                org.json.JSONArray msgs = payload.getJSONArray("messages");
+                msgs.put(new org.json.JSONObject().put("role", "assistant").put("content", assistantText));
+                msgs.put(new org.json.JSONObject().put("role", "user").put("content", followPrompt));
+                return payload.toString();
+            }
+        } catch (Exception ignored) {}
+        return followPrompt;
     }
 
     private java.util.List<String> extractArExecBlocks(String reply) {
         java.util.List<String> cmds = new java.util.ArrayList<String>();
-        if (reply == null) return cmds;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<exec>([\\s\\S]*?)</exec>", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(reply);
+        String text = extractArAssistantText(reply);
+        if (text == null) return cmds;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<exec>([\\s\\S]*?)</exec>", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text);
         while (m.find()) {
             String c = m.group(1);
             if (c != null) {
@@ -156,94 +256,37 @@ agent_helpers = r'''
     }
 '''
 
-# 1. Inyectar helpers en la clase
-src = src[:cls_match.end()] + agent_helpers + src[cls_match.end():]
+src = src[:cls_match.end()] + agent_and_tts_helpers + src[cls_match.end():]
 
-# 2. Inyectar injectArSystemPrompt(...) antes de getOutputStream()
-out_stream_matches = list(re.finditer(r'([A-Za-z0-9_]+)\.getOutputStream\s*\(\s*\)', src))
-assert out_stream_matches, "No se encontró getOutputStream() para inyectar systemInstruction"
+on_create = re.search(r'super\.onCreate\s*\([^)]*\)\s*;', src)
+assert on_create, "No se encontró super.onCreate"
+src = src[:on_create.end()] + "\n        initArTts();" + src[on_create.end():]
 
-pos_os = out_stream_matches[0].start()
-pre_window = src[max(0, pos_os - 2500):pos_os]
-json_vars = re.findall(r'\b([A-Za-z0-9_]+)\.put\(\s*"(?:contents|messages)"', pre_window)
-assert json_vars, "No se encontró variable JSONObject con contents/messages"
-payload_var = json_vars[-1]
+on_destroy = re.search(r'super\.onDestroy\s*\(\s*\)\s*;', src)
+if on_destroy:
+    cleanup = """
+        if (arTts != null) {
+            try { arTts.stop(); arTts.shutdown(); } catch (Exception ignored) {}
+            arTts = null;
+        }"""
+    src = src[:on_destroy.end()] + cleanup + src[on_destroy.end():]
 
-line_start = src.rfind('\n', 0, pos_os) + 1
-indent = re.match(r'[ \t]*', src[line_start:pos_os]).group(0)
-src = src[:line_start] + f"{indent}injectArSystemPrompt({payload_var});\n" + src[line_start:]
+post_decl = re.search(
+    r'private\s+String\s+post\s*\(\s*String\s+([A-Za-z0-9_]+)\s*,\s*Map<String,\s*String>\s+([A-Za-z0-9_]+)\s*,\s*String\s+([A-Za-z0-9_]+)\s*\)\s*(?:throws\s+[^{]+)?\{',
+    src
+)
+assert post_decl, "No se encontró el método post(urlStr, headers, body)"
 
-# 3. Localizar el método que contiene getOutputStream()
-http_pos = src.find("getOutputStream()")
-method_header = None
-for m in re.finditer(r'(?:private|public|protected)?\s*(?:static\s+)?String\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*(?:throws\s+[^{]+)?\{', src[:http_pos]):
-    method_header = m
+u_var, h_var, b_var = post_decl.group(1), post_decl.group(2), post_decl.group(3)
+renamed_decl = post_decl.group(0).replace(" post(", " _raw_post(")
 
-assert method_header, "No se encontró el método String que llama a la API de IA"
-
-orig_name = method_header.group(1)
-params_raw = method_header.group(2).strip()
-
-# Separar parámetros respetando genéricos <...>
-def split_params(s):
-    if not s:
-        return []
-    parts, cur, depth = [], [], 0
-    for ch in s:
-        if ch == '<':
-            depth += 1
-            cur.append(ch)
-        elif ch == '>':
-            depth = max(0, depth - 1)
-            cur.append(ch)
-        elif ch == ',' and depth == 0:
-            p = "".join(cur).strip()
-            if p:
-                parts.append(p)
-            cur = []
-        else:
-            cur.append(ch)
-    p = "".join(cur).strip()
-    if p:
-        parts.append(p)
-    return parts
-
-param_specs = split_params(params_raw)
-parsed_params = []
-for p in param_specs:
-    tokens = p.replace("...", " ").split()
-    if len(tokens) >= 2:
-        parsed_params.append((tokens[-2], tokens[-1]))
-
-assert parsed_params, f"No se pudieron parsear parámetros de {orig_name}({params_raw})"
-
-# Detectar qué parámetro String lleva el texto del prompt en el cuerpo del método
-method_body_preview = src[method_header.end():min(len(src), http_pos + 1500)]
-string_params = [pname for ptype, pname in parsed_params if ptype == "String"]
-prompt_param = None
-for pname in string_params:
-    if re.search(rf'\.put\(\s*"(?:text|content)"\s*,\s*{re.escape(pname)}\b', method_body_preview):
-        prompt_param = pname
-        break
-if not prompt_param and string_params:
-    for pname in string_params:
-        if any(k in pname.lower() for k in ("prompt", "msg", "text", "query", "user", "input")):
-            prompt_param = pname
-            break
-if not prompt_param and string_params:
-    prompt_param = string_params[-1]
-
-assert prompt_param, f"No se encontró parámetro String de prompt en {orig_name}({params_raw})"
-
-call_args = ", ".join(pname for _, pname in parsed_params)
-next_args = ", ".join("followPrompt" if pname == prompt_param else pname for _, pname in parsed_params)
-renamed_decl = method_header.group(0).replace(f" {orig_name}(", f" _raw_{orig_name}(")
-
-wrapper_method = f'''{method_header.group(0)}
-        String reply = _raw_{orig_name}({call_args});
+wrapper_method = f'''{post_decl.group(0)}
+        String currentBody = {b_var};
+        String reply = _raw_post({u_var}, {h_var}, currentBody);
         for (int step = 0; step < 6; step++) {{
             java.util.List<String> cmds = extractArExecBlocks(reply);
             if (cmds.isEmpty()) break;
+            String assistantText = extractArAssistantText(reply);
             StringBuilder execReport = new StringBuilder();
             for (int i = 0; i < cmds.size(); i++) {{
                 final String c = cmds.get(i);
@@ -258,20 +301,27 @@ wrapper_method = f'''{method_header.group(0)}
             }});
             String followPrompt = "RESULTADO REAL DE EJECUCIÓN EN TERMUX/ROOT (paso " + (step + 1) + "):\\n" +
                 logPreview + "\\n\\nAnaliza este resultado. Si necesitas ejecutar otro comando para completar o verificar lo pedido por el usuario, usa <exec>...</exec>. Si ya terminaste, entrega la respuesta final clara al usuario sin bloques <exec>.";
-            reply = _raw_{orig_name}({next_args});
+            currentBody = buildNextArAgentBody(currentBody, assistantText, followPrompt);
+            reply = _raw_post({u_var}, {h_var}, currentBody);
         }}
+        final String finalSpoken = extractArAssistantText(reply);
+        runOnUiThread(new Runnable() {{
+            @Override public void run() {{
+                speakArReply(finalSpoken);
+            }}
+        }});
         return reply;
     }}
 
-    {renamed_decl}'''
+    {renamed_decl}
+        {b_var} = injectArSystemPrompt({b_var});'''
 
-src = src[:method_header.start()] + wrapper_method + src[method_header.end():]
+src = src[:post_decl.start()] + wrapper_method + src[post_decl.end():]
 
 with open(path, "w", encoding="utf-8") as f:
     f.write(src)
 
-print(f"Poder total + Root + bucle <exec> integrado sobre {orig_name}() (parámetro prompt: {prompt_param}).")
+print("Parche completo aplicado: Root + bucle <exec> + Voz real TextToSpeech.")
 PY
 
 git diff "$AI_FILE"
-./compilar_launcher.sh "Grant AiActivity full Termux and root execution power"

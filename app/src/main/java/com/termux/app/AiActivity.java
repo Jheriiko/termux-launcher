@@ -65,21 +65,61 @@ import java.util.regex.Pattern;
  * Solo se envia a la nube lo que escribes y la salida de los comandos que se ejecutan.
  */
 public class AiActivity extends Activity {
+    private android.speech.tts.TextToSpeech arTts;
+    private boolean arTtsReady = false;
+    private boolean arVoiceEnabled = true;
+
+    private void initArTts() {
+        try {
+            arVoiceEnabled = getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).getBoolean("enabled", true);
+        } catch (Exception ignored) {}
+        arTts = new android.speech.tts.TextToSpeech(this, new android.speech.tts.TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                if (status == android.speech.tts.TextToSpeech.SUCCESS && arTts != null) {
+                    int res = arTts.setLanguage(new java.util.Locale("es", "CO"));
+                    if (res == android.speech.tts.TextToSpeech.LANG_MISSING_DATA || res == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+                        arTts.setLanguage(new java.util.Locale("es", "ES"));
+                    }
+                    arTtsReady = true;
+                }
+            }
+        });
+    }
+
+    private void speakArReply(String raw) {
+        if (!arVoiceEnabled || arTts == null || !arTtsReady || raw == null) return;
+        String clean = raw.replaceAll("```[\\s\\S]*?```", " código en pantalla. ")
+                          .replaceAll("<exec>[\\s\\S]*?</exec>", " ")
+                          .replaceAll("[*#_`>]", " ")
+                          .replaceAll("https?://\\S+", " enlace ")
+                          .replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty() || clean.startsWith("No pude hablar con la IA:")) return;
+        if (clean.length() > 950) clean = clean.substring(0, 950);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ai_reply");
+        } else {
+            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null);
+        }
+    }
+
     private static final String AR_MASTER_SYSTEM_PROMPT =
         "Eres el Asistente IA autónomo integrado nativamente dentro de Termux Launcher (com.termux) en un teléfono Android con acceso ROOT (Magisk / su) habilitado.\n" +
         "CAPACIDADES REALES Y PERMISOS:\n" +
         "1. Tienes acceso directo de lectura y escritura a todo el sistema de archivos de Termux (/data/data/com.termux/files/home, incluyendo ~/termux-launcher), almacenamiento interno (/sdcard) y sistema completo mediante 'su -c'.\n" +
         "2. Puedes ejecutar comandos reales de shell (bash, python3, git, gh, sed, grep, am, pm, su -c, etc.) envolviéndolos exactamente en etiquetas:\n" +
         "<exec>\ncomando aquí\n</exec>\n" +
-        "3. REGLAS ESTRICTAS DE EJECUCIÓN:\n" +
+        "3. Tu respuesta final se reproduce automáticamente en voz alta por el altavoz mediante TextToSpeech nativo de Android.\n" +
+        "4. REGLAS ESTRICTAS DE EJECUCIÓN:\n" +
         "- NUNCA digas que eres solo un asistente de texto, ni que no tienes acceso a archivos o al sistema, ni simules haber hecho un cambio sin ejecutarlo.\n" +
         "- Cuando el usuario te pida revisar, auditar, reparar (por ejemplo X11, servicios, scripts o código del launcher), configurar o ejecutar algo en el teléfono o con root, emite inmediatamente el bloque <exec>...</exec> correspondiente.\n" +
         "- El sistema ejecutará tu bloque <exec>, capturará stdout/stderr y te devolverá la salida real para que verifiques el resultado o encadenes el siguiente paso.\n" +
-        "- Cuando ya hayas ejecutado y verificado todo, responde en español de forma clara y directa (tu respuesta final se leerá en voz alta).";
+        "- Cuando ya hayas ejecutado y verificado todo, responde en español de forma clara y directa sin bloques <exec>.";
 
-    private void injectArSystemPrompt(org.json.JSONObject payload) {
+    private String injectArSystemPrompt(String rawBody) {
+        if (rawBody == null) return null;
         try {
-            if (payload == null) return;
+            org.json.JSONObject payload = new org.json.JSONObject(rawBody);
             if (payload.has("contents")) {
                 org.json.JSONObject sysObj = payload.optJSONObject("systemInstruction");
                 if (sysObj == null) {
@@ -104,6 +144,7 @@ public class AiActivity extends Activity {
                         parts.put(new org.json.JSONObject().put("text", AR_MASTER_SYSTEM_PROMPT));
                     }
                 }
+                return payload.toString();
             } else if (payload.has("messages")) {
                 org.json.JSONArray msgs = payload.optJSONArray("messages");
                 if (msgs != null) {
@@ -126,14 +167,76 @@ public class AiActivity extends Activity {
                         payload.put("messages", next);
                     }
                 }
+                return payload.toString();
             }
         } catch (Exception ignored) {}
+        return rawBody;
+    }
+
+    private String extractArAssistantText(String rawResp) {
+        if (rawResp == null) return "";
+        String t = rawResp.trim();
+        if (t.startsWith("{")) {
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject(t);
+                org.json.JSONArray cands = obj.optJSONArray("candidates");
+                if (cands != null && cands.length() > 0) {
+                    org.json.JSONObject content = cands.getJSONObject(0).optJSONObject("content");
+                    if (content != null) {
+                        org.json.JSONArray parts = content.optJSONArray("parts");
+                        if (parts != null && parts.length() > 0) {
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < parts.length(); i++) {
+                                sb.append(parts.getJSONObject(i).optString("text", ""));
+                            }
+                            if (sb.length() > 0) return sb.toString();
+                        }
+                    }
+                }
+                org.json.JSONArray choices = obj.optJSONArray("choices");
+                if (choices != null && choices.length() > 0) {
+                    org.json.JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
+                    if (msg != null) {
+                        String c = msg.optString("content", "");
+                        if (!c.isEmpty()) return c;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return rawResp;
+    }
+
+    private String buildNextArAgentBody(String currentBody, String assistantText, String followPrompt) {
+        if (currentBody == null) return followPrompt;
+        try {
+            org.json.JSONObject payload = new org.json.JSONObject(currentBody);
+            if (payload.has("contents")) {
+                org.json.JSONArray contents = payload.getJSONArray("contents");
+                org.json.JSONObject modelTurn = new org.json.JSONObject();
+                modelTurn.put("role", "model");
+                modelTurn.put("parts", new org.json.JSONArray().put(new org.json.JSONObject().put("text", assistantText)));
+                contents.put(modelTurn);
+
+                org.json.JSONObject userTurn = new org.json.JSONObject();
+                userTurn.put("role", "user");
+                userTurn.put("parts", new org.json.JSONArray().put(new org.json.JSONObject().put("text", followPrompt)));
+                contents.put(userTurn);
+                return payload.toString();
+            } else if (payload.has("messages")) {
+                org.json.JSONArray msgs = payload.getJSONArray("messages");
+                msgs.put(new org.json.JSONObject().put("role", "assistant").put("content", assistantText));
+                msgs.put(new org.json.JSONObject().put("role", "user").put("content", followPrompt));
+                return payload.toString();
+            }
+        } catch (Exception ignored) {}
+        return followPrompt;
     }
 
     private java.util.List<String> extractArExecBlocks(String reply) {
         java.util.List<String> cmds = new java.util.ArrayList<String>();
-        if (reply == null) return cmds;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<exec>([\\s\\S]*?)</exec>", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(reply);
+        String text = extractArAssistantText(reply);
+        if (text == null) return cmds;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<exec>([\\s\\S]*?)</exec>", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text);
         while (m.find()) {
             String c = m.group(1);
             if (c != null) {
@@ -581,6 +684,7 @@ public class AiActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        initArTts();
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         SharedPreferences sp = getSharedPreferences("directoria_home", MODE_PRIVATE);
         light = sp.getBoolean("light", false);
@@ -629,6 +733,10 @@ public class AiActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (arTts != null) {
+            try { arTts.stop(); arTts.shutdown(); } catch (Exception ignored) {}
+            arTts = null;
+        }
         boolean waitingConfirm = pending != null && pending.isShowing();
         if (pending != null) {
             try {
@@ -2243,10 +2351,12 @@ public class AiActivity extends Activity {
     }
 
     private String post(String urlStr, Map<String, String> headers, String body) throws Exception {
-        String reply = _raw_post(urlStr, headers, body);
+        String currentBody = body;
+        String reply = _raw_post(urlStr, headers, currentBody);
         for (int step = 0; step < 6; step++) {
             java.util.List<String> cmds = extractArExecBlocks(reply);
             if (cmds.isEmpty()) break;
+            String assistantText = extractArAssistantText(reply);
             StringBuilder execReport = new StringBuilder();
             for (int i = 0; i < cmds.size(); i++) {
                 final String c = cmds.get(i);
@@ -2261,12 +2371,20 @@ public class AiActivity extends Activity {
             });
             String followPrompt = "RESULTADO REAL DE EJECUCIÓN EN TERMUX/ROOT (paso " + (step + 1) + "):\n" +
                 logPreview + "\n\nAnaliza este resultado. Si necesitas ejecutar otro comando para completar o verificar lo pedido por el usuario, usa <exec>...</exec>. Si ya terminaste, entrega la respuesta final clara al usuario sin bloques <exec>.";
-            reply = _raw_post(urlStr, headers, followPrompt);
+            currentBody = buildNextArAgentBody(currentBody, assistantText, followPrompt);
+            reply = _raw_post(urlStr, headers, currentBody);
         }
+        final String finalSpoken = extractArAssistantText(reply);
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                speakArReply(finalSpoken);
+            }
+        });
         return reply;
     }
 
     private String _raw_post(String urlStr, Map<String, String> headers, String body) throws Exception {
+        body = injectArSystemPrompt(body);
         HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(90000);
@@ -2276,7 +2394,6 @@ public class AiActivity extends Activity {
         for (Map.Entry<String, String> e : headers.entrySet()) {
             c.setRequestProperty(e.getKey(), e.getValue());
         }
-        injectArSystemPrompt(body);
         OutputStream os = c.getOutputStream();
         os.write(body.getBytes("UTF-8"));
         os.close();
