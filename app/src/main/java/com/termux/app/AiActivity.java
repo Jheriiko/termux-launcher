@@ -2805,4 +2805,214 @@ public class AiActivity extends Activity {
         is.close();
         return new String(bo.toByteArray(), "UTF-8");
     }
+
+    private void stopAllSpeechNow() {
+        try {
+            for (java.lang.reflect.Field f : getClass().getDeclaredFields()) {
+                f.setAccessible(true);
+                Object val = f.get(this);
+                if (val instanceof android.speech.tts.TextToSpeech) {
+                    ((android.speech.tts.TextToSpeech) val).stop();
+                } else if (val instanceof android.media.MediaPlayer) {
+                    android.media.MediaPlayer mp = (android.media.MediaPlayer) val;
+                    if (mp.isPlaying()) mp.stop();
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
+            android.content.Intent stopIntent = new android.content.Intent(this, SmartSpeakerService.class);
+            stopIntent.setAction(SmartSpeakerService.ACTION_BARGE_IN);
+            startService(stopIntent);
+        } catch (Exception ignored) {}
+    }
+
+    private org.json.JSONObject loadJarvisVoiceConfig() {
+        String[] paths = new String[] {
+            "/data/data/com.termux/files/home/.termux/jarvis_brain/voice.json",
+            "/data/data/com.termux/files/home/.termux/jarvis_brain/voice_config.json"
+        };
+        for (String p : paths) {
+            try {
+                java.io.File f = new java.io.File(p);
+                if (f.exists() && f.length() > 0) {
+                    java.io.FileInputStream fis = new java.io.FileInputStream(f);
+                    byte[] buf = new byte[(int) Math.min(f.length(), 8192)];
+                    int n = fis.read(buf);
+                    fis.close();
+                    if (n > 0) {
+                        return new org.json.JSONObject(new String(buf, 0, n, "UTF-8").trim());
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return new org.json.JSONObject();
+    }
+
+    private boolean isNetworkAvailable() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                android.net.Network nw = cm.getActiveNetwork();
+                if (nw == null) return false;
+                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(nw);
+                return caps != null && (
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                );
+            } else {
+                android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+            }
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private String tryLocalOllamaFallback(String currentBody) {
+        try {
+            java.net.URL tagsUrl = new java.net.URL("http://127.0.0.1:11434/api/tags");
+            java.net.HttpURLConnection tConn = (java.net.HttpURLConnection) tagsUrl.openConnection();
+            tConn.setConnectTimeout(1200);
+            tConn.setReadTimeout(1500);
+            if (tConn.getResponseCode() != 200) return null;
+            java.io.BufferedReader tr = new java.io.BufferedReader(new java.io.InputStreamReader(tConn.getInputStream(), "UTF-8"));
+            StringBuilder tSb = new StringBuilder();
+            String tl;
+            while ((tl = tr.readLine()) != null) tSb.append(tl);
+            tr.close();
+            org.json.JSONObject tagsJson = new org.json.JSONObject(tSb.toString());
+            org.json.JSONArray models = tagsJson.optJSONArray("models");
+            if (models == null || models.length() == 0) return null;
+            String modelName = models.getJSONObject(0).optString("name", "qwen2.5:1.5b");
+
+            org.json.JSONArray messages = new org.json.JSONArray();
+            try {
+                org.json.JSONObject req = new org.json.JSONObject(currentBody);
+                if (req.has("messages")) {
+                    messages = req.getJSONArray("messages");
+                } else {
+                    org.json.JSONObject u = new org.json.JSONObject();
+                    u.put("role", "user");
+                    u.put("content", currentBody);
+                    messages.put(u);
+                }
+            } catch (Exception ignored) {
+                org.json.JSONObject u = new org.json.JSONObject();
+                u.put("role", "user");
+                u.put("content", currentBody);
+                messages.put(u);
+            }
+
+            org.json.JSONObject payload = new org.json.JSONObject();
+            payload.put("model", modelName);
+            payload.put("messages", messages);
+            payload.put("stream", false);
+
+            java.net.URL chatUrl = new java.net.URL("http://127.0.0.1:11434/api/chat");
+            java.net.HttpURLConnection cConn = (java.net.HttpURLConnection) chatUrl.openConnection();
+            cConn.setRequestMethod("POST");
+            cConn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            cConn.setConnectTimeout(2000);
+            cConn.setReadTimeout(25000);
+            cConn.setDoOutput(true);
+            java.io.OutputStream os = cConn.getOutputStream();
+            os.write(payload.toString().getBytes("UTF-8"));
+            os.close();
+
+            if (cConn.getResponseCode() != 200) return null;
+            java.io.BufferedReader cr = new java.io.BufferedReader(new java.io.InputStreamReader(cConn.getInputStream(), "UTF-8"));
+            StringBuilder cSb = new StringBuilder();
+            String cl;
+            while ((cl = cr.readLine()) != null) cSb.append(cl);
+            cr.close();
+
+            org.json.JSONObject resp = new org.json.JSONObject(cSb.toString());
+            org.json.JSONObject msg = resp.optJSONObject("message");
+            if (msg != null) {
+                String content = msg.optString("content", "").trim();
+                if (!content.isEmpty()) return content;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private String captureScaledScreenBase64() {
+        String tmpPath = "/data/local/tmp/jarvis_eye_cap.png";
+        try {
+            Process p = Runtime.getRuntime().exec(new String[] {
+                "su", "-c", "screencap -p " + tmpPath + " && chmod 644 " + tmpPath
+            });
+            p.waitFor();
+            java.io.File imgFile = new java.io.File(tmpPath);
+            if (!imgFile.exists() || imgFile.length() == 0) return "";
+
+            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(tmpPath);
+            if (bmp == null) return "";
+
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            int maxDim = 768;
+            if (w > maxDim || h > maxDim) {
+                float scale = Math.min((float) maxDim / w, (float) maxDim / h);
+                int nw = Math.max(1, Math.round(w * scale));
+                int nh = Math.max(1, Math.round(h * scale));
+                android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(bmp, nw, nh, true);
+                if (scaled != bmp) bmp.recycle();
+                bmp = scaled;
+            }
+
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, baos);
+            bmp.recycle();
+            try { Runtime.getRuntime().exec(new String[] {"su", "-c", "rm -f " + tmpPath}); } catch (Exception ignored) {}
+            return android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String buildNextArAgentBodyWithImage(String currentBody, String assistantText, String followPrompt, String screenB64) {
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(currentBody);
+            org.json.JSONArray messages = root.optJSONArray("messages");
+            if (messages == null) {
+                messages = new org.json.JSONArray();
+                root.put("messages", messages);
+            }
+            if (assistantText != null && !assistantText.isEmpty()) {
+                org.json.JSONObject aMsg = new org.json.JSONObject();
+                aMsg.put("role", "assistant");
+                aMsg.put("content", assistantText);
+                messages.put(aMsg);
+            }
+            org.json.JSONObject uMsg = new org.json.JSONObject();
+            uMsg.put("role", "user");
+            if (screenB64 != null && !screenB64.isEmpty()) {
+                org.json.JSONArray parts = new org.json.JSONArray();
+                org.json.JSONObject txtPart = new org.json.JSONObject();
+                txtPart.put("type", "text");
+                txtPart.put("text", followPrompt);
+                parts.put(txtPart);
+
+                org.json.JSONObject imgPart = new org.json.JSONObject();
+                imgPart.put("type", "image_url");
+                org.json.JSONObject urlObj = new org.json.JSONObject();
+                urlObj.put("url", "data:image/jpeg;base64," + screenB64);
+                imgPart.put("image_url", urlObj);
+                parts.put(imgPart);
+
+                uMsg.put("content", parts);
+            } else {
+                uMsg.put("content", followPrompt);
+            }
+            messages.put(uMsg);
+            return root.toString();
+        } catch (Exception e) {
+            return currentBody;
+        }
+    }
+
 }
