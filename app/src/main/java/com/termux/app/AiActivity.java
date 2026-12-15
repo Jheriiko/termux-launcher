@@ -68,11 +68,111 @@ public class AiActivity extends Activity {
     private android.speech.tts.TextToSpeech arTts;
     private boolean arTtsReady = false;
     private boolean arVoiceEnabled = true;
+    private android.widget.Button siriSpeakerBtn;
+    private android.widget.LinearLayout siriHudCard;
+    private android.widget.TextView siriHudStatusText;
+    private SiriWaveOrbView siriOrbView;
+    private String lastDispatchedVoiceCmd = "";
+    private long lastDispatchedVoiceTime = 0L;
+
+    private static class SiriWaveOrbView extends android.view.View {
+        private final android.graphics.Paint pGlow = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint pRing = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private float phase = 0f;
+        private float level = 0.2f;
+        private String mode = SmartSpeakerService.STATE_WAKE_WAIT;
+
+        public SiriWaveOrbView(android.content.Context ctx) {
+            super(ctx);
+            pRing.setStyle(android.graphics.Paint.Style.STROKE);
+            pRing.setStrokeWidth(4f);
+        }
+
+        public void updateState(String newMode, float rms) {
+            this.mode = newMode != null ? newMode : SmartSpeakerService.STATE_WAKE_WAIT;
+            float norm = Math.min(1f, Math.max(0.15f, rms / 10f));
+            this.level = norm;
+            this.phase += 0.35f;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float maxR = Math.min(cx, cy) - 6f;
+            if (maxR <= 4f) return;
+
+            int c1 = 0xFF00E5FF; // Cyan Alexa
+            int c2 = 0xFF7C4DFF; // Violeta Siri
+            if (SmartSpeakerService.STATE_LISTENING_CMD.equals(mode)) {
+                c1 = 0xFF00E676;
+                c2 = 0xFF00B0FF;
+            } else if (SmartSpeakerService.STATE_PROCESSING.equals(mode)) {
+                c1 = 0xFFFFAB00;
+                c2 = 0xFFD500F9;
+            } else if (SmartSpeakerService.STATE_SPEAKING.equals(mode)) {
+                c1 = 0xFF1DE9B6;
+                c2 = 0xFF2979FF;
+            }
+
+            float pulse = (float) (0.75 + 0.25 * Math.sin(phase) * level);
+            float coreR = maxR * (0.48f + 0.24f * level * pulse);
+
+            pGlow.setShader(new android.graphics.RadialGradient(
+                cx, cy, maxR,
+                new int[]{c1, c2, 0x00000000},
+                new float[]{0.1f, 0.55f, 1f},
+                android.graphics.Shader.TileMode.CLAMP
+            ));
+            canvas.drawCircle(cx, cy, maxR, pGlow);
+
+            pRing.setColor(c1);
+            pRing.setAlpha(210);
+            canvas.drawCircle(cx, cy, coreR, pRing);
+
+            pRing.setColor(c2);
+            pRing.setAlpha(150);
+            canvas.drawCircle(cx, cy, coreR * 0.72f, pRing);
+        }
+    }
+
+    private final android.content.BroadcastReceiver siriSpeakerReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context context, android.content.Intent intent) {
+            if (intent == null) return;
+            String act = intent.getAction();
+            if (SmartSpeakerService.BROADCAST_STATE.equals(act)) {
+                String st = intent.getStringExtra("state");
+                float rms = intent.getFloatExtra("rms", 0f);
+                String hint = intent.getStringExtra("hint");
+                renderSiriHud(st, rms, hint);
+            } else if (SmartSpeakerService.BROADCAST_COMMAND.equals(act)) {
+                String cmd = intent.getStringExtra("command");
+                executeVoiceCommandInChat(cmd);
+            }
+        }
+    };
 
     private void initArTts() {
         try {
+            if (android.os.Build.VERSION.SDK_INT >= 27) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            }
             arVoiceEnabled = getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).getBoolean("enabled", true);
         } catch (Exception ignored) {}
+
+        android.content.IntentFilter filter = new android.content.IntentFilter();
+        filter.addAction(SmartSpeakerService.BROADCAST_STATE);
+        filter.addAction(SmartSpeakerService.BROADCAST_COMMAND);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(siriSpeakerReceiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(siriSpeakerReceiver, filter);
+        }
+
         arTts = new android.speech.tts.TextToSpeech(this, new android.speech.tts.TextToSpeech.OnInitListener() {
             @Override
             public void onInit(int status) {
@@ -81,25 +181,261 @@ public class AiActivity extends Activity {
                     if (res == android.speech.tts.TextToSpeech.LANG_MISSING_DATA || res == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
                         arTts.setLanguage(new java.util.Locale("es", "ES"));
                     }
+                    arTts.setSpeechRate(1.04f);
+                    if (android.os.Build.VERSION.SDK_INT >= 21) {
+                        arTts.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build());
+                    }
+                    arTts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String utteranceId) {
+                            notifySpeakerService(SmartSpeakerService.ACTION_TTS_START);
+                        }
+                        @Override
+                        public void onDone(String utteranceId) {
+                            notifySpeakerService(SmartSpeakerService.ACTION_TTS_DONE);
+                        }
+                        @Override
+                        public void onError(String utteranceId) {
+                            notifySpeakerService(SmartSpeakerService.ACTION_TTS_DONE);
+                        }
+                    });
                     arTtsReady = true;
                 }
             }
         });
+
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() {
+                installSiriAlexaUi();
+                boolean autoStart = getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).getBoolean("smart_speaker_on", false);
+                if (autoStart && !SmartSpeakerService.isRunning) {
+                    startSiriSpeakerService();
+                } else if (SmartSpeakerService.isRunning) {
+                    renderSiriHud(SmartSpeakerService.currentState, 2f, "Di \"Oye Jarvis\"...");
+                }
+                android.content.Intent launchIntent = getIntent();
+                if (launchIntent != null && launchIntent.hasExtra("voice_command")) {
+                    String cmd = launchIntent.getStringExtra("voice_command");
+                    launchIntent.removeExtra("voice_command");
+                    executeVoiceCommandInChat(cmd);
+                }
+            }
+        }, 350);
+    }
+
+    private void notifySpeakerService(String action) {
+        if (!SmartSpeakerService.isRunning) return;
+        try {
+            android.content.Intent i = new android.content.Intent(this, SmartSpeakerService.class);
+            i.setAction(action);
+            startService(i);
+        } catch (Exception ignored) {}
+    }
+
+    private void startSiriSpeakerService() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 7091);
+            android.widget.Toast.makeText(this, "Concede permiso de micrófono y toca Siri/Alexa de nuevo", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.content.Intent i = new android.content.Intent(this, SmartSpeakerService.class);
+        i.setAction(SmartSpeakerService.ACTION_START);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(i);
+        } else {
+            startService(i);
+        }
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        renderSiriHud(SmartSpeakerService.STATE_WAKE_WAIT, 1f, "Di \"Oye Jarvis\"...");
+    }
+
+    private void stopSiriSpeakerService() {
+        android.content.Intent i = new android.content.Intent(this, SmartSpeakerService.class);
+        i.setAction(SmartSpeakerService.ACTION_STOP);
+        startService(i);
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        renderSiriHud(SmartSpeakerService.STATE_OFF, 0f, "Altavoz apagado");
+    }
+
+    private void installSiriAlexaUi() {
+        try {
+            android.view.View root = getWindow().getDecorView();
+            android.view.View headerTarget = findViewByText(root, "Asistente IA");
+            if (headerTarget != null && headerTarget.getParent() instanceof android.view.ViewGroup) {
+                android.view.ViewGroup parent = (android.view.ViewGroup) headerTarget.getParent();
+                android.view.ViewGroup bar = (parent.getParent() instanceof android.view.ViewGroup)
+                    ? (android.view.ViewGroup) parent.getParent() : parent;
+
+                if (siriSpeakerBtn == null) {
+                    siriSpeakerBtn = new android.widget.Button(this);
+                    siriSpeakerBtn.setText("🎙️ Siri/Alexa: OFF");
+                    siriSpeakerBtn.setTextSize(11f);
+                    siriSpeakerBtn.setAllCaps(false);
+                    siriSpeakerBtn.setTextColor(0xFFFFFFFF);
+                    siriSpeakerBtn.setBackgroundColor(0xFF1E293B);
+                    siriSpeakerBtn.setPadding(16, 4, 16, 4);
+                    siriSpeakerBtn.setOnClickListener(new android.view.View.OnClickListener() {
+                        @Override public void onClick(android.view.View v) {
+                            if (SmartSpeakerService.isRunning) {
+                                stopSiriSpeakerService();
+                            } else {
+                                startSiriSpeakerService();
+                            }
+                        }
+                    });
+                    bar.addView(siriSpeakerBtn);
+                }
+
+                if (siriHudCard == null && bar.getParent() instanceof android.view.ViewGroup) {
+                    android.view.ViewGroup mainCol = (android.view.ViewGroup) bar.getParent();
+                    siriHudCard = new android.widget.LinearLayout(this);
+                    siriHudCard.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                    siriHudCard.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    siriHudCard.setBackgroundColor(0xFF0F172A);
+                    siriHudCard.setPadding(24, 12, 24, 12);
+                    siriHudCard.setVisibility(android.view.View.GONE);
+                    siriHudCard.setOnClickListener(new android.view.View.OnClickListener() {
+                        @Override public void onClick(android.view.View v) {
+                            notifySpeakerService(SmartSpeakerService.ACTION_TRIGGER_NOW);
+                        }
+                    });
+
+                    siriOrbView = new SiriWaveOrbView(this);
+                    android.widget.LinearLayout.LayoutParams orbLp = new android.widget.LinearLayout.LayoutParams(96, 96);
+                    siriHudCard.addView(siriOrbView, orbLp);
+
+                    siriHudStatusText = new android.widget.TextView(this);
+                    siriHudStatusText.setTextColor(0xFFE2E8F0);
+                    siriHudStatusText.setTextSize(13f);
+                    siriHudStatusText.setPadding(20, 0, 0, 0);
+                    siriHudStatusText.setText("Di \"Oye Jarvis\" o toca el orbe...");
+                    siriHudCard.addView(siriHudStatusText);
+
+                    int barIdx = mainCol.indexOfChild(bar);
+                    mainCol.addView(siriHudCard, Math.max(0, barIdx + 1));
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void renderSiriHud(String state, float rms, String hint) {
+        boolean active = state != null && !SmartSpeakerService.STATE_OFF.equals(state);
+        if (siriSpeakerBtn != null) {
+            siriSpeakerBtn.setText(active ? "🎙️ Jarvis: ON" : "🎙️ Siri/Alexa: OFF");
+            siriSpeakerBtn.setBackgroundColor(active ? 0xFF0D9488 : 0xFF1E293B);
+        }
+        if (siriHudCard != null) {
+            siriHudCard.setVisibility(active ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+        if (siriOrbView != null && active) {
+            siriOrbView.updateState(state, rms);
+        }
+        if (siriHudStatusText != null && hint != null) {
+            siriHudStatusText.setText(hint + "  (toca para hablar ya)");
+        }
+        android.view.View statusLabel = findViewByText(getWindow().getDecorView(), "sin salida");
+        if (statusLabel instanceof android.widget.TextView) {
+            ((android.widget.TextView) statusLabel).setText(active ? "🎙️ Oye Jarvis activo" : "🔊 altavoz listo");
+        }
+    }
+
+    private void executeVoiceCommandInChat(String cmd) {
+        if (cmd == null) return;
+        String clean = cmd.trim();
+        if (clean.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if (clean.equalsIgnoreCase(lastDispatchedVoiceCmd) && (now - lastDispatchedVoiceTime) < 2500L) {
+            return;
+        }
+        lastDispatchedVoiceCmd = clean;
+        lastDispatchedVoiceTime = now;
+
+        android.widget.EditText input = findChatInput(getWindow().getDecorView());
+        android.view.View sendBtn = findChatSend(getWindow().getDecorView());
+        if (input != null && sendBtn != null) {
+            input.setText(clean);
+            sendBtn.performClick();
+        }
+    }
+
+    private android.view.View findViewByText(android.view.View v, String sub) {
+        if (v instanceof android.widget.TextView) {
+            CharSequence t = ((android.widget.TextView) v).getText();
+            if (t != null && t.toString().contains(sub)) return v;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                android.view.View f = findViewByText(vg.getChildAt(i), sub);
+                if (f != null) return f;
+            }
+        }
+        return null;
+    }
+
+    private android.widget.EditText findChatInput(android.view.View v) {
+        if (v instanceof android.widget.EditText) return (android.widget.EditText) v;
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                android.widget.EditText f = findChatInput(vg.getChildAt(i));
+                if (f != null) return f;
+            }
+        }
+        return null;
+    }
+
+    private android.view.View findChatSend(android.view.View v) {
+        if (v instanceof android.widget.TextView && !(v instanceof android.widget.EditText)) {
+            CharSequence t = ((android.widget.TextView) v).getText();
+            if (t != null && "Enviar".equalsIgnoreCase(t.toString().trim())) return v;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                android.view.View f = findChatSend(vg.getChildAt(i));
+                if (f != null) return f;
+            }
+        }
+        return null;
     }
 
     private void speakArReply(String raw) {
-        if (!arVoiceEnabled || arTts == null || !arTtsReady || raw == null) return;
+        if ((!arVoiceEnabled && !SmartSpeakerService.isRunning) || arTts == null || !arTtsReady || raw == null) {
+            notifySpeakerService(SmartSpeakerService.ACTION_TTS_DONE);
+            return;
+        }
         String clean = raw.replaceAll("```[\\s\\S]*?```", " código en pantalla. ")
                           .replaceAll("<exec>[\\s\\S]*?</exec>", " ")
                           .replaceAll("[*#_`>]", " ")
                           .replaceAll("https?://\\S+", " enlace ")
                           .replaceAll("\\s+", " ").trim();
-        if (clean.isEmpty() || clean.startsWith("No pude hablar con la IA:")) return;
+        if (clean.isEmpty()) {
+            notifySpeakerService(SmartSpeakerService.ACTION_TTS_DONE);
+            return;
+        }
         if (clean.length() > 950) clean = clean.substring(0, 950);
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null && am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0) {
+                int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.max(1, max / 2), 0);
+            }
+        } catch (Exception ignored) {}
+        notifySpeakerService(SmartSpeakerService.ACTION_TTS_START);
         if (android.os.Build.VERSION.SDK_INT >= 21) {
-            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ai_reply");
+            android.os.Bundle params = new android.os.Bundle();
+            params.putInt(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC);
+            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, params, "ai_reply_" + System.currentTimeMillis());
         } else {
-            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null);
+            java.util.HashMap<String, String> params = new java.util.HashMap<String, String>();
+            params.put(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(android.media.AudioManager.STREAM_MUSIC));
+            params.put(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "ai_reply");
+            arTts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, params);
         }
     }
 
@@ -733,6 +1069,7 @@ public class AiActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        try { unregisterReceiver(siriSpeakerReceiver); } catch (Exception ignored) {}
         if (arTts != null) {
             try { arTts.stop(); arTts.shutdown(); } catch (Exception ignored) {}
             arTts = null;
