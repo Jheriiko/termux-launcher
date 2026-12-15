@@ -146,6 +146,9 @@ public class AutoReplyActivity extends Activity {
 
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
         clp.setMargins(0, 0, 0, dp(10));
+        if (profCard != null && profCard.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) profCard.getParent()).removeView(profCard);
+        }
         box.addView(profCard, 1, clp);
 
         LinearLayout logCard = card("Registro en Vivo de Autorespuestas");
