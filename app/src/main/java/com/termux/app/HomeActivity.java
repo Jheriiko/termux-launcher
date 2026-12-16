@@ -2170,8 +2170,23 @@ public class HomeActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Un escritorio no se cierra con Atras; solo cierra los menus.
+        // Predeterminado: Atrás solo cierra menús. Abierto como app normal: lo manda al fondo.
+        boolean menus = startOpen()
+                || (quickPanel != null && quickPanel.getVisibility() == View.VISIBLE);
         hideStart();
+        if (!menus && !isDefaultHome()) moveTaskToBack(true);
+    }
+
+    private boolean isDefaultHome() {
+        try {
+            Intent h = new Intent(Intent.ACTION_MAIN);
+            h.addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo ri = getPackageManager().resolveActivity(h, PackageManager.MATCH_DEFAULT_ONLY);
+            return ri != null && ri.activityInfo != null
+                    && getPackageName().equals(ri.activityInfo.packageName);
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     private void applyTheme() {

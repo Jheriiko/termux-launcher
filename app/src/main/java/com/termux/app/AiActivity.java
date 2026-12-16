@@ -767,6 +767,13 @@ public class AiActivity extends Activity {
     }
 
     private String execTermuxCommand(String cmd) {
+        if (matchesAny(cmd, CATASTROPHIC_RX)) {
+            return "EXIT_CODE: -1\nOUTPUT:\nBLOQUEADO por seguridad: comando destructivo del sistema. Busca otra forma.";
+        }
+        if (!"0".equals(conf().getProperty("confirmar_peligrosos", "1").trim())
+                && matchesAny(cmd, DANGER_RX) && !confirm(cmd, true)) {
+            return "EXIT_CODE: -1\nOUTPUT:\nCANCELADO: el usuario no autorizó este comando delicado.";
+        }
         String home = "/data/data/com.termux/files/home";
         String prefix = "/data/data/com.termux/files/usr";
         try {
@@ -1228,6 +1235,7 @@ public class AiActivity extends Activity {
         cAccent = Color.parseColor("#0078D4");
         buildUi();
         limpio = !"0".equals(conf().getProperty("limpio", "1").trim());
+        histLoad();
         boolean vacio;
         synchronized (MSGS) {
             vacio = MSGS.isEmpty();
@@ -2159,6 +2167,7 @@ public class AiActivity extends Activity {
             synchronized (MSGS) {
                 MSGS.clear();
             }
+            new File(devDir(), "historial.json").delete();
             HIST.clear();
             chatBox.removeAllViews();
             appendLog("Conversación borrada.");
@@ -2250,6 +2259,7 @@ public class AiActivity extends Activity {
                     running = false;
                     current = null;
                     curImg = null;
+                    histSave();
                     if (!QUEUE.isEmpty() && !stopFlag) {
                         final StringBuilder qb = new StringBuilder();
                         String q;
@@ -2294,6 +2304,7 @@ public class AiActivity extends Activity {
 
         String extra = attachText;
         attachText = "";
+        histCompact();
         HIST.add(new String[]{"user", task + extra});
         curImg = attachB64;
         curMime = attachMime;
@@ -2386,6 +2397,62 @@ public class AiActivity extends Activity {
             HIST.add(new String[]{"user", "(El usuario detuvo la tarea.)"});
         } else {
             appendLog("Hice muchísimos pasos seguidos y paré por seguridad. Escribe \"sigue\" si quieres que continúe.");
+        }
+    }
+
+    private void histSave() {
+        try {
+            List<String[]> snap = new ArrayList<String[]>(HIST);
+            int from = Math.max(0, snap.size() - 60);
+            JSONArray a = new JSONArray();
+            for (int i = from; i < snap.size(); i++) {
+                String[] m = snap.get(i);
+                String t = m[1] == null ? "" : m[1];
+                if (t.length() > 8000) t = t.substring(0, 8000);
+                a.put(new JSONObject().put("r", m[0]).put("t", t));
+            }
+            writeText(new File(devDir(), "historial.json"), a.toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void histLoad() {
+        try {
+            if (!HIST.isEmpty()) return;
+            File f = new File(devDir(), "historial.json");
+            if (!f.exists() || f.length() == 0 || f.length() > 2000000) return;
+            JSONArray a = new JSONArray(new String(readFileBytes(f, 2000000), "UTF-8"));
+            List<String[]> tmp = new ArrayList<String[]>();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                tmp.add(new String[]{o.getString("r"), o.getString("t")});
+            }
+            while (!tmp.isEmpty() && !"user".equals(tmp.get(0)[0])) tmp.remove(0);
+            HIST.addAll(tmp);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void histCompact() {
+        try {
+            if (HIST.size() <= 40) return;
+            int cut = HIST.size() - 24;
+            while (cut < HIST.size() && !"user".equals(HIST.get(cut)[0])) cut++;
+            if (cut >= HIST.size()) return;
+            StringBuilder sb = new StringBuilder("[Resumen automático de lo conversado antes]\n");
+            for (int i = 0; i < cut; i++) {
+                String[] m = HIST.get(i);
+                String t = m[1] == null ? "" : m[1].replace('\n', ' ').trim();
+                if (t.length() > 160) t = t.substring(0, 160) + "…";
+                if (t.length() == 0) continue;
+                sb.append("user".equals(m[0]) ? "- Usuario: " : "- Asistente: ").append(t).append('\n');
+                if (sb.length() > 3500) { sb.append("…\n"); break; }
+            }
+            List<String[]> keep = new ArrayList<String[]>(HIST.subList(cut, HIST.size()));
+            keep.get(0)[1] = sb.toString() + "\n[Mensaje actual]\n" + keep.get(0)[1];
+            HIST.clear();
+            HIST.addAll(keep);
+        } catch (Throwable ignored) {
         }
     }
 

@@ -30,6 +30,7 @@ jobs:
           path: |
             **/lorie.aar
             app/libs/*.aar
+            app/src/main/assets/x11
           key: lorie-aar-${{ runner.os }}-v2-${{ hashFiles('.github/workflows/build-launcher.yml') }}
       - name: Compilar Termux:X11 (lorie.aar)
         if: steps.cache-lorie.outputs.cache-hit != 'true'
@@ -70,7 +71,7 @@ jobs:
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
           chmod +x ./gradlew
-          ./gradlew assembleDebug "-Pandroid.aapt2FromMavenOverride=${ANDROID_HOME}/build-tools/34.0.0/aapt2"
+          ./gradlew assembleDebug "-Pandroid.aapt2FromMavenOverride=${ANDROID_HOME}/build-tools/34.0.0/aapt2" "-Pandroid.injected.build.abi=arm64-v8a"
 
       - name: List APKs
         run: |
