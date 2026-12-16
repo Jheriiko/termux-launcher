@@ -533,7 +533,7 @@ public class AiActivity extends Activity {
                                         @Override
                                         public void run() {
                                             try {
-                                                if (speechRecognizer != null) speechRecognizer.cancel();
+                                                if (chatSr != null) chatSr.cancel();
                                             } catch (Exception ignored) {}
                                         }
                                     });
