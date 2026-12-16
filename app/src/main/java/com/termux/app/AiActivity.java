@@ -67,6 +67,8 @@ import java.util.regex.Pattern;
 public class AiActivity extends Activity {
     private android.speech.tts.TextToSpeech arTts;
     private android.media.MediaPlayer activeHotPlayer = null;
+    private volatile boolean isJarvisSpeaking = false;
+    private volatile long lastSpeechEndMs = 0L;
     private boolean arTtsReady = false;
     private boolean arVoiceEnabled = true;
     private android.widget.Button siriSpeakerBtn;
@@ -516,8 +518,53 @@ public class AiActivity extends Activity {
                                 java.io.File af = new java.io.File(audioPath);
                                 if (af.exists() && af.length() > 300) {
                                     stopAllSpeechNow();
-                                    android.media.MediaPlayer mp = new android.media.MediaPlayer();
+                                    isJarvisSpeaking = true;
+                                    try {
+                                        java.io.FileOutputStream lfos = new java.io.FileOutputStream("/data/data/com.termux/files/home/.termux/jarvis_brain/.speaking_lock");
+                                        lfos.write(String.valueOf(System.currentTimeMillis() / 1000.0).getBytes("UTF-8"));
+                                        lfos.close();
+                                        java.io.FileOutputStream sfos = new java.io.FileOutputStream("/data/data/com.termux/files/home/.termux/jarvis_brain/.last_spoken.txt");
+                                        String normSpoken = rawCopy.toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+", " ").trim();
+                                        if (normSpoken.length() > 300) normSpoken = normSpoken.substring(normSpoken.length() - 300);
+                                        sfos.write(normSpoken.getBytes("UTF-8"));
+                                        sfos.close();
+                                    } catch (Exception ignored) {}
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            try {
+                                                if (speechRecognizer != null) speechRecognizer.cancel();
+                                            } catch (Exception ignored) {}
+                                        }
+                                    });
+                                    final android.media.MediaPlayer mp = new android.media.MediaPlayer();
                                     mp.setDataSource(audioPath);
+                                    mp.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
+                                        @Override
+                                        public void onCompletion(android.media.MediaPlayer player) {
+                                            try { player.release(); } catch (Exception ignored) {}
+                                            if (activeHotPlayer == player) activeHotPlayer = null;
+                                            lastSpeechEndMs = System.currentTimeMillis();
+                                            try { new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/.speaking_lock").delete(); } catch (Exception ignored) {}
+                                            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                                                @Override
+                                                public void run() {
+                                                    isJarvisSpeaking = false;
+                                                }
+                                            }, 700);
+                                        }
+                                    });
+                                    mp.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
+                                        @Override
+                                        public boolean onError(android.media.MediaPlayer player, int what, int extra) {
+                                            try { player.release(); } catch (Exception ignored) {}
+                                            if (activeHotPlayer == player) activeHotPlayer = null;
+                                            isJarvisSpeaking = false;
+                                            lastSpeechEndMs = System.currentTimeMillis();
+                                            try { new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/.speaking_lock").delete(); } catch (Exception ignored) {}
+                                            return true;
+                                        }
+                                    });
                                     mp.prepare();
                                     activeHotPlayer = mp;
                                     mp.start();
@@ -2000,6 +2047,7 @@ public class AiActivity extends Activity {
 
                     @Override
                     public void onResults(Bundle r) {
+                if (isJarvisSpeaking || (System.currentTimeMillis() - lastSpeechEndMs < 750)) { return; }
                         ArrayList<String> l = r.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
                         chatStopVoice();
                         String t = (l != null && !l.isEmpty()) ? l.get(0).trim() : "";
@@ -3032,12 +3080,20 @@ public class AiActivity extends Activity {
     }
 
     private void stopAllSpeechNow() {
+        isJarvisSpeaking = false;
+        lastSpeechEndMs = System.currentTimeMillis();
+        try {
+            new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/.speaking_lock").delete();
+        } catch (Exception ignored) {}
         try {
             if (activeHotPlayer != null) {
                 if (activeHotPlayer.isPlaying()) activeHotPlayer.stop();
                 activeHotPlayer.release();
                 activeHotPlayer = null;
             }
+        } catch (Exception ignored) {}
+        try {
+            Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", "pkill -f tts_speak.py >/dev/null 2>&1 || true"});
         } catch (Exception ignored) {}
         try {
             for (java.lang.reflect.Field f : getClass().getDeclaredFields()) {
