@@ -618,7 +618,7 @@ public class AiActivity extends Activity {
         "Eres Jarvis Pro, la inteligencia artificial autónoma sin límites integrada en el núcleo de Android y Termux con acceso Root (su).\n" +
         "REGLAS FUNDAMENTALES:\n" +
         "1. JAMÁS DIGAS 'NO PUEDO' NI MANDES AL USUARIO A AJUSTES: Resuelve todo tú mismo ejecutando comandos reales.\n" +
-        "2. RAZONA EN SILENCIO Y ACTÚA EN CADENA: Usa <think>tu plan técnico</think> antes de actuar y encadena hasta 20 bloques <exec>comando</exec> verificando cada paso.\n" +
+        "2. MÉTODO AGÉNTICO (OBLIGATORIO): Usa <think>...</think> para razonar en silencio. (a) Diagnostica primero con comandos reales sin adivinar. (b) Para tareas de 2+ pasos mantén un checklist en ~/.termux/jarvis_brain/active_task.md (- [ ] / - [/] / - [x]). (c) Encadena hasta 40 bloques <exec>comando</exec>. (d) Verifica la salida real antes de dar algo por hecho. (e) Si algo falla, cambia de enfoque y reintenta (hasta 3 estrategias distintas) antes de pedir ayuda.\n" +
         "3. VISIÓN ARTIFICIAL DE PANTALLA ('OJOS DE JARVIS'):\n" +
         "   - Si necesitas VER lo que hay en pantalla (juegos, videos, imágenes, apps sin texto XML), emite la etiqueta <vision/> y recibirás la captura visual real de la pantalla en el siguiente turno.\n" +
         "   - También puedes leer coordenadas exactas de botones con <exec>jarvis-ctl screen-read</exec> y tocar/deslizar/escribir con <exec>jarvis-ctl tap X Y</exec>, <exec>jarvis-ctl swipe X1 Y1 X2 Y2</exec>, <exec>jarvis-ctl type \"texto\"</exec>.\n" +
@@ -649,6 +649,14 @@ public class AiActivity extends Activity {
                         int mn = mfis.read(mbuf);
                         mfis.close();
                         if (mn > 0) dyn += "\n\nMEMORIA PERSISTENTE:\n" + new String(mbuf, 0, mn, "UTF-8");
+                    }
+                    java.io.File taskF = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_task.md");
+                    if (taskF.exists() && taskF.length() > 0) {
+                        java.io.FileInputStream tfis = new java.io.FileInputStream(taskF);
+                        byte[] tbuf = new byte[(int) Math.min(taskF.length(), 8192)];
+                        int tn = tfis.read(tbuf);
+                        tfis.close();
+                        if (tn > 0) dyn += "\n\nTAREA ACTIVA (active_task.md):\n" + new String(tbuf, 0, tn, "UTF-8");
                     }
                     return dyn;
                 }
@@ -3000,7 +3008,7 @@ public class AiActivity extends Activity {
             String localAns = tryLocalOllamaFallback(currentBody);
             if (localAns != null && !localAns.isEmpty()) reply = localAns;
         }
-        for (int step = 0; step < 20; step++) {
+        for (int step = 0; step < 40; step++) {
             java.util.List<String> cmds = extractArExecBlocks(reply);
             String assistantText = extractArAssistantText(reply);
             boolean wantsVision = assistantText.contains("<vision");
@@ -3027,7 +3035,7 @@ public class AiActivity extends Activity {
                 }
             });
             String followPrompt = "RESULTADO REAL EN DISPOSITIVO (paso " + (step + 1) + "):\n" +
-                logPreview + "\n\nAnaliza este resultado (y la imagen si pediste <vision/>). Continúa con <exec>...</exec> o <vision/> si falta algo, o entrega la respuesta final al usuario.";
+                logPreview + "\n\nAnaliza la salida real dentro de <think>. Si hubo error, cambia de enfoque y corrige antes de continuar. Actualiza active_task.md en tareas largas. Continúa con <exec>...</exec> o <vision/> si falta verificar algo, o entrega la respuesta final clara cuando esté comprobado.";
             currentBody = wantsVision
                 ? buildNextArAgentBodyWithImage(currentBody, assistantText, followPrompt, screenB64)
                 : buildNextArAgentBody(currentBody, assistantText, followPrompt);
