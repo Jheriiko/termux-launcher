@@ -585,7 +585,7 @@ public class AiActivity extends Activity {
             notifySpeakerService(SmartSpeakerService.ACTION_TTS_DONE);
             return;
         }
-        String clean = raw.replaceAll("```[\\s\\S]*?```", " código en pantalla. ")
+        String clean = raw.replaceAll("```[\\s\\S]*?```", " ")
                           .replaceAll("<think>[\\s\\S]*?</think>", " ").replaceAll("<vision\\s*/?>", " ").replaceAll("<exec>[\\s\\S]*?</exec>", " ")
                           .replaceAll("[*#_`>]", " ")
                           .replaceAll("https?://\\S+", " enlace ")
