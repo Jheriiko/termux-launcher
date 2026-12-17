@@ -11,6 +11,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import java.util.Locale;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -41,6 +44,8 @@ public class JarvisVoiceActivity extends Activity {
     private float swipeStartX = 0f;
     private float swipeStartY = 0f;
     private boolean receiverRegistered = false;
+    private TextToSpeech localTts;
+    private boolean localTtsReady = false;
 
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override
@@ -68,7 +73,24 @@ public class JarvisVoiceActivity extends Activity {
                     setMicColor("#F59E0B", "#78350F");
                     // Mantener esta pantalla visible sin saltar a AiActivity
                 }
+            } else if ("com.termux.app.MARIBEL_REPLY".equals(act)) {
+                String rep = intent.getStringExtra("reply");
+                if (rep != null && rep.trim().length() > 0) {
+                    String shortRep = rep.trim();
+                    if (shortRep.length() > 140) shortRep = shortRep.substring(0, 137) + "...";
+                    miniHist.add("Maribel: " + shortRep);
+                    while (miniHist.size() > 3) miniHist.remove(0);
+                    StringBuilder mh = new StringBuilder();
+                    for (int k = 0; k < miniHist.size(); k++) {
+                        if (k > 0) mh.append("\n");
+                        mh.append(miniHist.get(k));
+                    }
+                    tvLastCmd.setText(mh.toString());
+                    speakLocal(rep.trim());
+                }
             } else if (SmartSpeakerService.BROADCAST_STOP_SPEAKING.equals(act)) {
+                try { if (localTts != null) localTts.stop(); } catch (Throwable ignore) {}
+                notifySpeaker(SmartSpeakerService.ACTION_TTS_DONE);
                 renderState("LISTENING", 0f, "Vuelvo a escucharte…");
             }
         }
@@ -78,6 +100,71 @@ public class JarvisVoiceActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildUi();
+        initLocalTts();
+    }
+
+    private void initLocalTts() {
+        try {
+            localTts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+                @Override
+                public void onInit(int status) {
+                    if (status == TextToSpeech.SUCCESS) {
+                        localTtsReady = true;
+                        int res = localTts.setLanguage(new Locale("es", "CO"));
+                        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                            localTts.setLanguage(new Locale("es", "ES"));
+                        }
+                        localTts.setSpeechRate(1.02f);
+                        localTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                            @Override public void onStart(String id) {
+                                notifySpeaker(SmartSpeakerService.ACTION_TTS_START);
+                            }
+                            @Override public void onDone(String id) {
+                                notifySpeaker(SmartSpeakerService.ACTION_TTS_DONE);
+                            }
+                            @Override public void onError(String id) {
+                                notifySpeaker(SmartSpeakerService.ACTION_TTS_DONE);
+                            }
+                        });
+                    }
+                }
+            });
+        } catch (Throwable ignore) {}
+    }
+
+    private void notifySpeaker(String action) {
+        try {
+            Intent si = new Intent(this, SmartSpeakerService.class);
+            si.setAction(action);
+            startService(si);
+        } catch (Throwable ignore) {}
+    }
+
+    private void speakLocal(String raw) {
+        if (raw == null || raw.trim().length() == 0) return;
+        String clean = raw.replaceAll("```[\\s\\S]*?```", " ").replaceAll("[*_#`]+", "").trim();
+        if (clean.length() == 0) return;
+        if (localTts != null && localTtsReady) {
+            setMicColor("#1D4ED8", "#60A5FA");
+            tvStatus.setText("Hablando…");
+            tvHint.setText("Respondiendo en voz alta");
+            if (Build.VERSION.SDK_INT >= 21) {
+                localTts.speak(clean, TextToSpeech.QUEUE_ADD, null, "jv_" + System.currentTimeMillis());
+            } else {
+                localTts.speak(clean, TextToSpeech.QUEUE_ADD, null);
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            if (localTts != null) {
+                localTts.stop();
+                localTts.shutdown();
+            }
+        } catch (Throwable ignore) {}
+        super.onDestroy();
     }
 
     @Override
@@ -89,6 +176,7 @@ public class JarvisVoiceActivity extends Activity {
             f.addAction(SmartSpeakerService.BROADCAST_STATE);
             f.addAction(SmartSpeakerService.BROADCAST_COMMAND);
             f.addAction(SmartSpeakerService.BROADCAST_STOP_SPEAKING);
+            f.addAction("com.termux.app.MARIBEL_REPLY");
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(stateReceiver, f, Context.RECEIVER_NOT_EXPORTED);
             } else {

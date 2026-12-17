@@ -3312,7 +3312,13 @@ public class AiActivity extends Activity {
                 if (sayTxt.length() > 0 && !sayTxt.equalsIgnoreCase("[IGNORAR]")) {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            speakArReply(sayTxt);
+                            Intent mr = new Intent("com.termux.app.MARIBEL_REPLY");
+                            mr.setPackage(getPackageName());
+                            mr.putExtra("reply", sayTxt);
+                            sendBroadcast(mr);
+                            if (!JarvisVoiceActivity.isVisible) {
+                                speakArReply(sayTxt);
+                            }
                         }
                     });
                 }
@@ -3359,7 +3365,13 @@ public class AiActivity extends Activity {
                 if (verifiedSpoken == null) return;
                 String cleanFinal = verifiedSpoken.replaceAll("(?is)<say>[\\s\\S]*?</say>", "").trim();
                 if (cleanFinal.length() == 0 || cleanFinal.equalsIgnoreCase("[IGNORAR]")) return;
-                speakArReply(cleanFinal);
+                Intent mr = new Intent("com.termux.app.MARIBEL_REPLY");
+                mr.setPackage(getPackageName());
+                mr.putExtra("reply", cleanFinal);
+                sendBroadcast(mr);
+                if (!JarvisVoiceActivity.isVisible) {
+                    speakArReply(cleanFinal);
+                }
             }
         });
         return reply;
