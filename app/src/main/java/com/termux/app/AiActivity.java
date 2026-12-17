@@ -1054,6 +1054,14 @@ public class AiActivity extends Activity {
                     startActivity(i);
                 }
             }), lp);
+            topBar.addView(makeAiChip("🎙 Jarvis", Color.parseColor("#0EA5A4"), new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Intent i = new Intent(AiActivity.this, JarvisVoiceActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(i);
+                    overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
+                }
+            }), lp);
             topBar.addView(makeAiChip("✦ IA", Color.parseColor("#6B4FD8"), new View.OnClickListener() {
                 @Override public void onClick(View v) {}
             }), lp);
@@ -1151,7 +1159,7 @@ public class AiActivity extends Activity {
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                 } else {
-                    Intent i = new Intent(this, HomeActivity.class);
+                    Intent i = new Intent(this, JarvisVoiceActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);

@@ -98,6 +98,14 @@ public class AutoReplyActivity extends Activity {
                 startActivity(i);
             }
         }), nlp);
+        navBar.addView(makeArChip("🎙 Jarvis", C_FIELD, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(AutoReplyActivity.this, JarvisVoiceActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(i);
+                overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
+            }
+        }), nlp);
         navBar.addView(makeArChip("✦ IA", C_FIELD, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Intent i = new Intent(AutoReplyActivity.this, AiActivity.class);
@@ -389,6 +397,10 @@ public class AutoReplyActivity extends Activity {
             public void onCheckedChanged(CompoundButton v, boolean on) {
                 c.enabled = on;
                 AutoReplyService.save(c);
+                AutoReplyService.rescheduleSweep();
+                if (on && AutoReplyService.connected) {
+                    AutoReplyService.barrer();
+                }
             }
         });
         st.addView(sw);
@@ -563,6 +575,54 @@ public class AutoReplyActivity extends Activity {
             dr.addView(d, lp);
         }
         hr.addView(dr);
+
+        // ---- Barrido de pendientes
+        LinearLayout swp = card("Barrido de pendientes");
+        final int pendCount = AutoReplyService.contarPendientes();
+        String pendTxt = !AutoReplyService.connected
+                ? "Servicio desconectado (no puedo contar pendientes aún)"
+                : (pendCount == 0
+                    ? "✅ Sin notificaciones pendientes"
+                    : "📬 Pendientes sin responder: " + pendCount);
+        swp.addView(text(pendTxt, 13, pendCount > 0 ? C_WARN : C_OK, true));
+        Switch swSweep = new Switch(this);
+        swSweep.setText("Barrido automático");
+        swSweep.setTextColor(C_TEXT);
+        swSweep.setChecked(c.sweepEnabled);
+        swSweep.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton v, boolean on) {
+                c.sweepEnabled = on;
+                AutoReplyService.save(c);
+                AutoReplyService.rescheduleSweep();
+            }
+        });
+        swp.addView(swSweep);
+        swp.addView(text("Intervalo de barrido automático (segundos, mínimo 15)", 12, C_SUB, false));
+        swp.addView(edit(String.valueOf(c.sweepIntervalSec), "60", false, InputType.TYPE_CLASS_NUMBER, new Setter() {
+            @Override
+            public void set(String v) {
+                int s = toInt(v, 60);
+                c.sweepIntervalSec = s < 15 ? 15 : s;
+                AutoReplyService.rescheduleSweep();
+            }
+        }));
+        LinearLayout swpRow = new LinearLayout(this);
+        swpRow.setOrientation(LinearLayout.HORIZONTAL);
+        swpRow.addView(button("🔄 Barrer pendientes ahora", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String msg = AutoReplyService.barrer();
+                Toast.makeText(AutoReplyActivity.this, msg, Toast.LENGTH_LONG).show();
+                box.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        render();
+                    }
+                }, 1500);
+            }
+        }));
+        swp.addView(swpRow);
 
         // ---- Opciones
         LinearLayout op = card("Opciones");

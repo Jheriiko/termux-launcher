@@ -59,19 +59,124 @@ public class AutoReplyService extends NotificationListenerService {
         super.onDestroy();
     }
 
-    /** v35: dispara el barrido al instante (tdev accion barrer). */
+    /** Reprograma el barrido automático según la configuración actual. */
+    public static void rescheduleSweep() {
+        final AutoReplyService s = instance;
+        if (s == null || !connected) return;
+        s.handler.post(new Runnable() {
+            @Override
+            public void run() {
+                s.handler.removeCallbacks(s.sweep);
+                Cfg c = load();
+                if (c.enabled && c.sweepEnabled) {
+                    int sec = c.sweepIntervalSec < 15 ? 15 : c.sweepIntervalSec;
+                    s.handler.postDelayed(s.sweep, sec * 1000L);
+                }
+            }
+        });
+    }
+
+    private static ArrayList<String> listarPendientesInterno() {
+        ArrayList<String> items = new ArrayList<String>();
+        final AutoReplyService s = instance;
+        if (s == null || !connected) return items;
+        try {
+            Cfg c = load();
+            StatusBarNotification[] all = s.getActiveNotifications();
+            if (all == null) return items;
+            synchronized (lastReply) {
+                s.loadState();
+            }
+            for (StatusBarNotification sb : all) {
+                try {
+                    if (sb == null) continue;
+                    String pkg = sb.getPackageName();
+                    if (pkg == null || pkg.equals(s.getPackageName()) || !c.apps.contains(pkg)) continue;
+                    Notification n = sb.getNotification();
+                    if (n == null || n.extras == null) continue;
+                    if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+                    if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) continue;
+                    if (s.findReplyAction(n) == null) continue;
+                    Bundle ex = n.extras;
+                    CharSequence titleCs = ex.getCharSequence(Notification.EXTRA_TITLE);
+                    String title = titleCs == null ? "" : titleCs.toString().trim();
+                    String text = s.lastMessageText(ex);
+                    if (title.length() == 0 || text.length() == 0) continue;
+                    if (s.isNoise(title, text)) continue;
+                    boolean group = ex.getBoolean("android.isGroupConversation", false)
+                            || ex.getCharSequence("android.conversationTitle") != null;
+                    if (group && c.ignoreGroups) continue;
+                    if (!s.contactAllowed(c, title)) continue;
+                    String who = pkg + "|" + title.replace('\t', ' ').replace('\n', ' ');
+                    long post = sb.getPostTime();
+                    synchronized (lastReply) {
+                        Long h = handledPost.get(who);
+                        if (h != null && post <= h) continue;
+                        if (inFlight.contains(who)) continue;
+                        String mine = lastSentText.get(who);
+                        if (mine != null && mine.equals(text)) continue;
+                    }
+                    items.add(appLabel(pkg) + " | " + title + ": " + cut(text, 60));
+                } catch (Throwable ignore) {
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return items;
+    }
+
+    public static int contarPendientes() {
+        return listarPendientesInterno().size();
+    }
+
+    public static String pendientesDetalle() {
+        if (instance == null || !connected) {
+            return "ERROR: servicio de autorespuesta desconectado";
+        }
+        ArrayList<String> items = listarPendientesInterno();
+        if (items.isEmpty()) return "Pendientes sin responder: 0";
+        StringBuilder sb = new StringBuilder();
+        sb.append("Pendientes sin responder: ").append(items.size());
+        int max = Math.min(items.size(), 15);
+        for (int i = 0; i < max; i++) sb.append("\n- ").append(items.get(i));
+        if (items.size() > max) sb.append("\n... y ").append(items.size() - max).append(" más");
+        return sb.toString();
+    }
+
+    public static String estadoBarrido() {
+        Cfg c = load();
+        int sec = c.sweepIntervalSec < 15 ? 15 : c.sweepIntervalSec;
+        return "servicio=" + (connected ? "conectado" : "desconectado")
+                + " | autorespuesta=" + (c.enabled ? "ON" : "OFF")
+                + " | barrido_auto=" + (c.sweepEnabled ? "ON" : "OFF")
+                + " | intervalo_seg=" + sec
+                + " | pendientes=" + contarPendientes();
+    }
+
+    public static String configurarBarrido(Boolean autoOn, Integer intervalSec) {
+        Cfg c = load();
+        if (autoOn != null) c.sweepEnabled = autoOn;
+        if (intervalSec != null) c.sweepIntervalSec = intervalSec < 15 ? 15 : intervalSec;
+        save(c);
+        rescheduleSweep();
+        return "Actualizado -> " + estadoBarrido();
+    }
+
+    /** v35: dispara el barrido al instante (tdev accion barrer o botón manual). */
     public static String barrer() {
         final AutoReplyService s = instance;
         if (s == null || !connected) {
-            return "ERROR: el servicio de autorespuesta no esta conectado (Inicio > Auto > interruptor y permiso)";
+            return "ERROR: el servicio de autorespuesta no está conectado (activa interruptor y permiso)";
         }
+        final int pend = contarPendientes();
         s.handler.post(new Runnable() {
             @Override
             public void run() {
                 s.catchUp();
             }
         });
-        return "Barrido lanzado ahora mismo; mira ~/.termux-dev/autorespuesta.log en unos segundos";
+        if (pend == 0) return "Barrido ejecutado: no había notificaciones pendientes";
+        return "Barrido lanzado para " + pend + " notificación" + (pend == 1 ? "" : "es") + " pendiente" + (pend == 1 ? "" : "s");
     }
 
 
@@ -122,6 +227,8 @@ public class AutoReplyService extends NotificationListenerService {
         public int maxPerDay = 3;
         public int contactMode = 0; // 0 todos, 1 solo lista, 2 todos menos lista
         public boolean aiMode = false;
+        public boolean sweepEnabled = true;
+        public int sweepIntervalSec = 60;
         public String aiPrompt = DEFAULT_AI_PROMPT;
         public ArrayList<String> contacts = new ArrayList<String>();
         public ArrayList<Rule> rules = new ArrayList<Rule>();
@@ -175,6 +282,8 @@ public class AutoReplyService extends NotificationListenerService {
                 c.maxPerDay = o.optInt("maxPerDay", c.maxPerDay);
                 c.contactMode = o.optInt("contactMode", c.contactMode);
                 c.aiMode = o.optBoolean("aiMode", c.aiMode);
+                c.sweepEnabled = o.optBoolean("sweepEnabled", c.sweepEnabled);
+                c.sweepIntervalSec = o.optInt("sweepIntervalSec", c.sweepIntervalSec);
                 c.aiPrompt = o.optString("aiPrompt", c.aiPrompt);
                 JSONArray ct = o.optJSONArray("contacts");
                 if (ct != null) {
@@ -221,6 +330,8 @@ public class AutoReplyService extends NotificationListenerService {
             o.put("maxPerDay", c.maxPerDay);
             o.put("contactMode", c.contactMode);
             o.put("aiMode", c.aiMode);
+            o.put("sweepEnabled", c.sweepEnabled);
+            o.put("sweepIntervalSec", c.sweepIntervalSec);
             o.put("aiPrompt", c.aiPrompt);
             JSONArray ct = new JSONArray();
             for (String s : c.contacts) ct.put(s);
@@ -322,8 +433,12 @@ public class AutoReplyService extends NotificationListenerService {
         @Override
         public void run() {
             if (!connected) return;
-            catchUp();
-            handler.postDelayed(this, 120000);
+            Cfg c = load();
+            if (c.enabled && c.sweepEnabled) {
+                catchUp();
+                int sec = c.sweepIntervalSec < 15 ? 15 : c.sweepIntervalSec;
+                handler.postDelayed(this, sec * 1000L);
+            }
         }
     };
 
@@ -595,7 +710,11 @@ public class AutoReplyService extends NotificationListenerService {
                 addAssistantTurn(who, ans);
             } else {
                 lastReply.remove(who);
-                if (!skipped) handledPost.remove(who); // permite reintentar con la proxima actualizacion
+                String dayKey = who + "|" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+                Integer cnt = perDay.get(dayKey);
+                if (cnt != null && cnt > 1) perDay.put(dayKey, cnt - 1);
+                else if (cnt != null) perDay.remove(dayKey);
+                if (!skipped) handledPost.remove(who); // permite reintentar en el próximo barrido
             }
             inFlight.remove(who);
             redo = again.remove(who);

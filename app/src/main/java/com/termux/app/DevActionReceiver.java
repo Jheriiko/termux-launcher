@@ -105,7 +105,7 @@ public class DevActionReceiver extends BroadcastReceiver {
                     + "brillo 0-255, portapapeles [texto], toast TEXTO, notificacion [titulo|]texto, bateria, red, "
                     + "wifi on|off, bluetooth on|off, ubicacion, abrir PAQUETE, url DIRECCION, decir TEXTO, "
                     + "sms NUMERO|TEXTO, llamar NUMERO, contactos [nombre], atras, inicio, recientes, "
-                    + "notificaciones, ajustes_rapidos, bloquear, captura_pantalla, diagnostico, barrer, "
+                    + "notificaciones, ajustes_rapidos, bloquear, captura_pantalla, diagnostico, barrer, pendientes, barrido_estado, barrido_on, barrido_off, barrido_intervalo, "
                     + "escribir TEXTO, escribir_enter TEXTO, enter, borrar [N], linux";
         }
 
@@ -477,6 +477,18 @@ public class DevActionReceiver extends BroadcastReceiver {
         }
         if (a.equals("enter")) return DevKeyboardService.iaEnter();
     if (a.equals("barrer")) return AutoReplyService.barrer();
+        if (a.equals("pendientes")) return AutoReplyService.pendientesDetalle();
+        if (a.equals("barrido_estado")) return AutoReplyService.estadoBarrido();
+        if (a.equals("barrido_on")) return AutoReplyService.configurarBarrido(Boolean.TRUE, null);
+        if (a.equals("barrido_off")) return AutoReplyService.configurarBarrido(Boolean.FALSE, null);
+        if (a.equals("barrido_intervalo")) {
+            try {
+                int s = Integer.parseInt(arg.trim());
+                return AutoReplyService.configurarBarrido(null, s);
+            } catch (Exception e) {
+                return "ERROR: usa: tdev accion barrido_intervalo SEGUNDOS (mínimo 15)";
+            }
+        }
         if (a.equals("borrar")) {
             int n = 1;
             try { if (arg.length() > 0) n = Integer.parseInt(arg.trim()); } catch (Exception e) { return "ERROR: usa: tdev accion borrar [N]"; }

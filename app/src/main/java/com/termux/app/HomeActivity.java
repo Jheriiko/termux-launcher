@@ -955,6 +955,16 @@ public class HomeActivity extends Activity {
         return def;
     }
 
+    private void openJarvis() {
+        try {
+            Intent i = new Intent(this, JarvisVoiceActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+        } catch (Exception e) {
+            note("No se pudo abrir Jarvis Voz");
+        }
+    }
+
     private void openAi() {
         try {
             Intent i = new Intent(this, AiActivity.class);
@@ -3020,6 +3030,9 @@ public class HomeActivity extends Activity {
         iosTopNav.addView(makeTopPill("🏠 Inicio", true, new View.OnClickListener() {
             @Override public void onClick(View v) { if (iosMainScroll != null) iosMainScroll.smoothScrollTo(0, 0); }
         }), pillLp);
+        iosTopNav.addView(makeTopPill("🎙 Jarvis", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { openJarvis(); }
+        }), pillLp);
         iosTopNav.addView(makeTopPill("✦ IA", false, new View.OnClickListener() {
             @Override public void onClick(View v) { openAi(); }
         }), pillLp);
@@ -3050,7 +3063,7 @@ public class HomeActivity extends Activity {
                         else showStart();
                     } else if (Math.abs(dx) > dp(65) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         if (dx < 0) {
-                            openAi();
+                            openJarvis();
                         } else {
                             openAutoReply();
                             overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
