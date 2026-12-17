@@ -2402,17 +2402,13 @@ public class AiActivity extends Activity {
                     int code = c.getResponseCode();
                     long ms = System.currentTimeMillis() - t0;
                     if (code >= 200 && code < 300) {
-                        resultMsg = "✅ OK (" + ms + " ms)
-Proveedor: " + curProv + "
-Modelo: " + curModel;
+                        resultMsg = "✅ OK (" + ms + " ms)\nProveedor: " + curProv + "\nModelo: " + curModel;
                     } else {
                         String err = readAll(c.getErrorStream());
-                        resultMsg = "❌ Error HTTP " + code + " (" + ms + " ms)
-" + shorten(err, 220);
+                        resultMsg = "❌ Error HTTP " + code + " (" + ms + " ms)\n" + shorten(err, 220);
                     }
                 } catch (Exception e) {
-                    resultMsg = "❌ Fallo de conexión:
-" + e.getMessage();
+                    resultMsg = "❌ Fallo de conexión:\n" + e.getMessage();
                 }
                 final String msg = resultMsg;
                 runOnUiThread(new Runnable() {
