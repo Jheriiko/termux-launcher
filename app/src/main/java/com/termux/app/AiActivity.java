@@ -284,7 +284,7 @@ public class AiActivity extends Activity {
 
                 if (siriSpeakerBtn == null) {
                     siriSpeakerBtn = new android.widget.Button(this);
-                    siriSpeakerBtn.setText("🎙️ Siri/Alexa: OFF");
+                    siriSpeakerBtn.setText("🎙️ Jarvis Voz: OFF");
                     siriSpeakerBtn.setTextSize(11f);
                     siriSpeakerBtn.setAllCaps(false);
                     siriSpeakerBtn.setTextColor(0xFFFFFFFF);
@@ -337,7 +337,7 @@ public class AiActivity extends Activity {
     private void renderSiriHud(String state, float rms, String hint) {
         boolean active = state != null && !SmartSpeakerService.STATE_OFF.equals(state);
         if (siriSpeakerBtn != null) {
-            siriSpeakerBtn.setText(active ? "🎙️ Jarvis: ON" : "🎙️ Siri/Alexa: OFF");
+            siriSpeakerBtn.setText(active ? "🎙️ Jarvis Voz: ON" : "🎙️ Jarvis Voz: OFF");
             siriSpeakerBtn.setBackgroundColor(active ? 0xFF0D9488 : 0xFF1E293B);
         }
         if (siriHudCard != null) {
@@ -657,7 +657,12 @@ public class AiActivity extends Activity {
                         byte[] tbuf = new byte[(int) Math.min(taskF.length(), 8192)];
                         int tn = tfis.read(tbuf);
                         tfis.close();
-                        if (tn > 0) dyn += "\n\nTAREA ACTIVA (active_task.md):\n" + new String(tbuf, 0, tn, "UTF-8");
+                        if (tn > 0) {
+                            String taskTxt = new String(tbuf, 0, tn, "UTF-8");
+                            if (taskTxt.contains("[ ]") || taskTxt.contains("[/]")) {
+                                dyn += "\n\nTAREA ACTIVA (active_task.md):\n" + taskTxt;
+                            }
+                        }
                     }
                     return dyn;
                 }
@@ -1044,8 +1049,8 @@ public class AiActivity extends Activity {
             LinearLayout topBar = new LinearLayout(this);
             topBar.setOrientation(LinearLayout.HORIZONTAL);
             topBar.setPadding(aiDp(8), aiDp(8), aiDp(8), aiDp(4));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(aiDp(2), 0, aiDp(2), 0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(aiDp(3), 0, aiDp(3), 0);
 
             topBar.addView(makeAiChip("🏠 Inicio", Color.parseColor("#263340"), new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -1078,7 +1083,10 @@ public class AiActivity extends Activity {
             topBar.addView(makeAiChip("📂 Chats", Color.parseColor("#263340"), new View.OnClickListener() {
                 @Override public void onClick(View v) { openChatHistoryDialog(); }
             }), lp);
-            wrapper.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
+            android.widget.HorizontalScrollView topScroll = new android.widget.HorizontalScrollView(this);
+            topScroll.setHorizontalScrollBarEnabled(false);
+            topScroll.addView(topBar, new ViewGroup.LayoutParams(-2, -2));
+            wrapper.addView(topScroll, new LinearLayout.LayoutParams(-1, -2));
 
             HorizontalScrollView macroScroll = new HorizontalScrollView(this);
             macroScroll.setHorizontalScrollBarEnabled(false);
@@ -1563,15 +1571,17 @@ public class AiActivity extends Activity {
             StringBuilder sb = new StringBuilder();
             String ln;
             int count = 0;
+            boolean hasPending = false;
             while ((ln = br.readLine()) != null && count < 4) {
                 String t = ln.trim();
                 if (t.length() == 0) continue;
+                if (t.contains("[ ]") || t.contains("[/]")) hasPending = true;
                 if (sb.length() > 0) sb.append("\n");
                 sb.append(t);
                 count++;
             }
             br.close();
-            if (sb.length() == 0) {
+            if (sb.length() == 0 || !hasPending) {
                 activeTaskCardView.setVisibility(View.GONE);
             } else {
                 activeTaskCardView.setText("Tarea activa:\n" + sb.toString());
@@ -3106,6 +3116,7 @@ public class AiActivity extends Activity {
         final String verifiedSpoken = runHotPostTurnHook(hookUserCtx, finalSpoken);
         runOnUiThread(new Runnable() {
             @Override public void run() {
+                if (verifiedSpoken == null || verifiedSpoken.trim().equalsIgnoreCase("[IGNORAR]")) return;
                 speakArReply(verifiedSpoken);
             }
         });
@@ -3114,23 +3125,39 @@ public class AiActivity extends Activity {
 
     private String _raw_post(String urlStr, Map<String, String> headers, String body) throws Exception {
         body = injectArSystemPrompt(body);
-        HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
-        c.setConnectTimeout(20000);
-        c.setReadTimeout(90000);
-        c.setRequestMethod("POST");
-        c.setDoOutput(true);
-        c.setRequestProperty("Content-Type", "application/json");
-        for (Map.Entry<String, String> e : headers.entrySet()) {
-            c.setRequestProperty(e.getKey(), e.getValue());
+        int maxTries = 3;
+        int lastCode = 0;
+        String lastErr = "";
+        for (int attempt = 1; attempt <= maxTries; attempt++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(90000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                c.setRequestProperty(e.getKey(), e.getValue());
+            }
+            OutputStream os = c.getOutputStream();
+            os.write(body.getBytes("UTF-8"));
+            os.close();
+            int code = c.getResponseCode();
+            InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String s = readAll(is);
+            if (code < 400) return s;
+            lastCode = code;
+            lastErr = s;
+            boolean retryable = (code == 429 || code == 500 || code == 502 || code == 503 || code == 504);
+            if (retryable && attempt < maxTries) {
+                try { Thread.sleep(1500L * attempt); } catch (InterruptedException ignore) {}
+                continue;
+            }
+            break;
         }
-        OutputStream os = c.getOutputStream();
-        os.write(body.getBytes("UTF-8"));
-        os.close();
-        int code = c.getResponseCode();
-        InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
-        String s = readAll(is);
-        if (code >= 400) throw new Exception("HTTP " + code + ": " + shorten(s, 300));
-        return s;
+        if (lastCode == 503 || lastCode == 429) {
+            throw new Exception("El modelo está saturado en este momento (HTTP " + lastCode + "). Intenta de nuevo en unos segundos.");
+        }
+        throw new Exception("HTTP " + lastCode + ": " + shorten(lastErr, 220));
     }
 
     private String readAll(InputStream is) throws Exception {

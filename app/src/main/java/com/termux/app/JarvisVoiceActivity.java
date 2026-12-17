@@ -28,6 +28,7 @@ public class JarvisVoiceActivity extends Activity {
 
     private static final String PREFS = "ai_voice_prefs";
     private static final String KEY_ON = "smart_speaker_on";
+    public static volatile boolean isVisible = false;
 
     private View micCircle;
     private TextView micIcon;
@@ -57,11 +58,7 @@ public class JarvisVoiceActivity extends Activity {
                     tvStatus.setText("Procesando orden…");
                     tvHint.setText("Ejecutando con Jarvis (Termux / Root / Autoresponder)");
                     setMicColor("#F59E0B", "#78350F");
-                    // Enviar la orden al motor agéntico real de AiActivity
-                    Intent i = new Intent(JarvisVoiceActivity.this, AiActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                    i.putExtra("voice_command", cmd.trim());
-                    startActivity(i);
+                    // Mantener esta pantalla visible sin saltar a AiActivity
                 }
             } else if (SmartSpeakerService.BROADCAST_STOP_SPEAKING.equals(act)) {
                 renderState("LISTENING", 0f, "Vuelvo a escucharte…");
@@ -78,6 +75,7 @@ public class JarvisVoiceActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        isVisible = true;
         if (!receiverRegistered) {
             IntentFilter f = new IntentFilter();
             f.addAction(SmartSpeakerService.BROADCAST_STATE);
@@ -95,6 +93,7 @@ public class JarvisVoiceActivity extends Activity {
 
     @Override
     protected void onPause() {
+        isVisible = false;
         if (receiverRegistered) {
             try {
                 unregisterReceiver(stateReceiver);
@@ -275,7 +274,7 @@ public class JarvisVoiceActivity extends Activity {
     private void syncFromService() {
         if (SmartSpeakerService.isRunning) {
             String st = SmartSpeakerService.currentState;
-            renderState(st == null ? "LISTENING" : st, 0f, "Escucha continua activa");
+            renderState(st == null ? "LISTENING" : st, 0f, "Di «Maribel» o «Jarvis» + tu orden");
         } else {
             renderOff();
         }

@@ -175,8 +175,9 @@ public class SmartSpeakerService extends Service {
                 activeCommandMode = true;
                 followUpTurn = true;
                 playChime(ToneGenerator.TONE_PROP_ACK, 90);
-                setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
+                setState(STATE_LISTENING_CMD, 0f, "Te escucho (45s)...");
                 handler.removeCallbacks(followUpTimeoutRunnable);
+                handler.postDelayed(followUpTimeoutRunnable, 45000);
                 scheduleListen(320);
             }
             return START_STICKY;
@@ -293,7 +294,7 @@ public class SmartSpeakerService extends Service {
     private void bootSpeaker() {
         isRunning = true;
         getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).edit().putBoolean("smart_speaker_on", true).apply();
-        startForegroundCompat(buildNotification("Jarvis escuchando (continuo)..."));
+        startForegroundCompat(buildNotification("Escucha continua · di Maribel o Jarvis"));
         showFloatingBubble();
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -432,6 +433,7 @@ public class SmartSpeakerService extends Service {
             .replaceAll("[,.;:!?¿¡]", " ").replaceAll("\\s+", " ").trim();
 
         String[] wakes = new String[] {
+            "oye maribel", "hey maribel", "ok maribel", "hola maribel", "maribel",
             "oye jarvis", "hey jarvis", "ok jarvis", "hola jarvis", "jarvis",
             "oye termux", "hey termux", "ok termux", "hola termux",
             "oye siri", "alexa"
@@ -538,6 +540,7 @@ public class SmartSpeakerService extends Service {
     }
 
     private void bringAssistantToFront(String command) {
+        if (JarvisVoiceActivity.isVisible) return;
         try {
             Intent i = new Intent(this, AiActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -622,20 +625,38 @@ public class SmartSpeakerService extends Service {
                             ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
                         String heard = (list != null && !list.isEmpty()) ? list.get(0).trim() : "";
 
-                        handler.removeCallbacks(followUpTimeoutRunnable);
-                        activeCommandMode = true;
-                        followUpTurn = false;
                         if (heard.isEmpty()) {
-                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
+                            setState(STATE_LISTENING_CMD, 0f, followUpTurn ? "Te escucho..." : "Di «Maribel» o «Jarvis»...");
                             scheduleListen(250);
                             return;
                         }
-                        String stripped = extractWakeCommand(heard);
-                        String finalCmd = (stripped != null && !stripped.isEmpty()) ? stripped : heard;
+                        String wakeRest = extractWakeCommand(heard);
+                        if (!followUpTurn && wakeRest == null) {
+                            // Ignorar voces del TV o conversaciones sin orden directa
+                            setState(STATE_LISTENING_CMD, 0f, "Di «Maribel» o «Jarvis»...");
+                            scheduleListen(220);
+                            return;
+                        }
+                        handler.removeCallbacks(followUpTimeoutRunnable);
+                        if (wakeRest != null && wakeRest.isEmpty()) {
+                            // Solo dijo "Maribel" o "Jarvis": abrir ventana de 45 s
+                            activeCommandMode = true;
+                            followUpTurn = true;
+                            playChime(ToneGenerator.TONE_PROP_ACK, 90);
+                            setState(STATE_LISTENING_CMD, 0f, "Dime tu orden...");
+                            handler.postDelayed(followUpTimeoutRunnable, 45000);
+                            scheduleListen(220);
+                            return;
+                        }
+                        String finalCmd = (wakeRest != null && !wakeRest.isEmpty()) ? wakeRest : heard;
+                        followUpTurn = false;
                         if (!handleInstantDeviceAction(finalCmd.toLowerCase(Locale.ROOT))) {
                             dispatchUserCommand(finalCmd);
                         } else {
-                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
+                            activeCommandMode = true;
+                            followUpTurn = true;
+                            setState(STATE_LISTENING_CMD, 0f, "Te escucho (45s)...");
+                            handler.postDelayed(followUpTimeoutRunnable, 45000);
                             scheduleListen(250);
                         }
                     }
