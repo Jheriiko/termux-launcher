@@ -2534,9 +2534,100 @@ public class HomeActivity extends Activity {
                 .show();
     }
 
+
+    private void showProModes() {
+        final String[] names = new String[]{
+                "Trabajo (claro, azul)",
+                "Estudio (oscuro, verde azulado)",
+                "Noche AMOLED (oscuro profundo)",
+                "Ahorro (negro puro sin imagen)"
+        };
+        final String[] ids = new String[]{"trabajo", "estudio", "noche", "ahorro"};
+        newBuilder()
+                .setTitle("Modos Pro")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String id = ids[which];
+                        if ("trabajo".equals(id)) {
+                            light = true;
+                            prefs().edit().putBoolean(KEY_LIGHT, true).apply();
+                            confSet("modo", "claro");
+                            confSet("acento", "#0050EF");
+                            confSet("oscurecer", "25");
+                        } else if ("estudio".equals(id)) {
+                            light = false;
+                            prefs().edit().putBoolean(KEY_LIGHT, false).apply();
+                            confSet("modo", "oscuro");
+                            confSet("acento", "#00ABA9");
+                            confSet("oscurecer", "45");
+                        } else if ("noche".equals(id)) {
+                            light = false;
+                            prefs().edit().putBoolean(KEY_LIGHT, false).apply();
+                            confSet("modo", "oscuro");
+                            confSet("acento", "#6A00FF");
+                            confSet("oscurecer", "75");
+                        } else {
+                            light = false;
+                            wallImage = "";
+                            prefs().edit().putBoolean(KEY_LIGHT, false).apply();
+                            confSet("modo", "oscuro");
+                            confSet("acento", "#647687");
+                            confSet("fondo_imagen", "");
+                            confSet("oscurecer", "90");
+                        }
+                        Toast.makeText(HomeActivity.this, "Modo aplicado: " + names[which], Toast.LENGTH_SHORT).show();
+                        recreate();
+                    }
+                })
+                .show();
+    }
+
+    private void runProTool(final String cmd) {
+        Toast.makeText(HomeActivity.this, "Ejecutando tdev-pro " + cmd + "...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg = "Listo";
+                try {
+                    Process p = new ProcessBuilder(
+                            "/data/data/com.termux/files/usr/bin/bash", "-c",
+                            "export PATH=$HOME/.local/bin:$PATH; tdev-pro " + cmd)
+                            .redirectErrorStream(true)
+                            .start();
+                    BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) {
+                        if (sb.length() > 0) sb.append(" ");
+                        sb.append(ln.trim());
+                    }
+                    br.close();
+                    p.waitFor();
+                    String out = sb.toString();
+                    if (out.length() > 90) out = out.substring(0, 90) + "...";
+                    msg = out.length() > 0 ? out : "Completado";
+                } catch (Exception e) {
+                    msg = "Error: " + e.getMessage();
+                }
+                final String finalMsg = msg;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Toast.makeText(HomeActivity.this, finalMsg, Toast.LENGTH_LONG).show();
+                        if ("rotar".equals(cmd)) recreate();
+                    }
+                });
+            }
+        }).start();
+    }
+
     private void showPersonalize() {
         final String[] opts = new String[]{
                 "Cambiar fondo",
+                "Modos Pro (Trabajo / Estudio / Noche / Ahorro)",
+                "Rotar fondo y acento",
+                "Respaldar apariencia (ZIP)",
                 "Tamaño de iconos: " + ICON_NAMES[iconIdx],
                 light ? "Cambiar a modo oscuro" : "Cambiar a modo claro",
                 widgetOn ? "Ocultar widget de reloj y clima" : "Mostrar widget de reloj y clima",
@@ -2558,6 +2649,12 @@ public class HomeActivity extends Activity {
                         if (which == 0) {
                             showThemePicker();
                         } else if (which == 1) {
+                            showProModes();
+                        } else if (which == 2) {
+                            runProTool("rotar");
+                        } else if (which == 3) {
+                            runProTool("backup");
+                        } else if (which == 4) {
                             iconIdx = (iconIdx + 1) % ICON_SIZES.length;
                             iconOverride = 0;
                             prefs().edit().putInt(KEY_ICON, iconIdx).apply();
@@ -2567,17 +2664,17 @@ public class HomeActivity extends Activity {
                             desktop.setAdapter(deskAdapter);
                             Toast.makeText(HomeActivity.this,
                                     "Iconos: " + ICON_NAMES[iconIdx], Toast.LENGTH_SHORT).show();
-                        } else if (which == 2) {
+                        } else if (which == 5) {
                             prefs().edit().putBoolean(KEY_LIGHT, !light).apply();
                             confSet("modo", light ? "oscuro" : "claro");
                             recreate();
-                        } else if (which == 3) {
+                        } else if (which == 6) {
                             widgetOn = !widgetOn;
                             prefs().edit().putBoolean(KEY_WIDGET, widgetOn).apply();
                             confSet("widget", widgetOn ? "1" : "0");
                             applyWidget();
                             fetchWeather(false);
-                        } else if (which == 4) {
+                        } else if (which == 7) {
                             promptText("Nueva carpeta", "Carpeta", new TextCb() {
                                 @Override
                                 public void done(String s) {
@@ -2585,19 +2682,19 @@ public class HomeActivity extends Activity {
                                     rebuildDesk();
                                 }
                             });
-                        } else if (which == 5) {
-                            showShortcuts();
-                        } else if (which == 6) {
-                            openSystem(Settings.ACTION_INPUT_METHOD_SETTINGS);
-                        } else if (which == 7) {
-                            openSystem(Settings.ACTION_ACCESSIBILITY_SETTINGS);
                         } else if (which == 8) {
-                            showTdevHelp();
+                            showShortcuts();
                         } else if (which == 9) {
-                            openAi();
+                            openSystem(Settings.ACTION_INPUT_METHOD_SETTINGS);
                         } else if (which == 10) {
-                            openSettings();
+                            openSystem(Settings.ACTION_ACCESSIBILITY_SETTINGS);
                         } else if (which == 11) {
+                            showTdevHelp();
+                        } else if (which == 12) {
+                            openAi();
+                        } else if (which == 13) {
+                            openSettings();
+                        } else if (which == 14) {
                             pickWidget();
                         } else {
                             removeWidgetDialog();

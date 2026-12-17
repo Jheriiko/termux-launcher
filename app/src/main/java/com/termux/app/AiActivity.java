@@ -74,6 +74,7 @@ public class AiActivity extends Activity {
     private android.widget.Button siriSpeakerBtn;
     private android.widget.LinearLayout siriHudCard;
     private android.widget.TextView siriHudStatusText;
+    private TextView activeTaskCardView;
     private SiriWaveOrbView siriOrbView;
     private String lastDispatchedVoiceCmd = "";
     private long lastDispatchedVoiceTime = 0L;
@@ -1441,6 +1442,21 @@ public class AiActivity extends Activity {
         bar.addView(gear, glp);
         root.addView(bar);
 
+        activeTaskCardView = new TextView(this);
+        activeTaskCardView.setTextColor(cText);
+        activeTaskCardView.setTextSize(12);
+        activeTaskCardView.setBackgroundColor(cPanel);
+        activeTaskCardView.setPadding(dp(12), dp(6), dp(12), dp(6));
+        activeTaskCardView.setVisibility(View.GONE);
+        activeTaskCardView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                refreshActiveTaskCard();
+            }
+        });
+        root.addView(activeTaskCardView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Color.parseColor(light ? "#EFEAE2" : "#0B141A"));
@@ -1524,6 +1540,38 @@ public class AiActivity extends Activity {
         String key = p.getProperty("clave", "").trim();
         statusView.setText(prov + " \u00B7 " + modelOf(p, prov) + " \u00B7 modo " + mode(p)
                 + (key.length() == 0 ? " \u00B7 SIN CLAVE" : ""));
+        refreshActiveTaskCard();
+    }
+
+    private void refreshActiveTaskCard() {
+        if (activeTaskCardView == null) return;
+        try {
+            File tf = new File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_task.md");
+            if (!tf.exists() || tf.length() == 0) {
+                activeTaskCardView.setVisibility(View.GONE);
+                return;
+            }
+            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(tf), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String ln;
+            int count = 0;
+            while ((ln = br.readLine()) != null && count < 4) {
+                String t = ln.trim();
+                if (t.length() == 0) continue;
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(t);
+                count++;
+            }
+            br.close();
+            if (sb.length() == 0) {
+                activeTaskCardView.setVisibility(View.GONE);
+            } else {
+                activeTaskCardView.setText("Tarea activa:\n" + sb.toString());
+                activeTaskCardView.setVisibility(View.VISIBLE);
+            }
+        } catch (Exception e) {
+            activeTaskCardView.setVisibility(View.GONE);
+        }
     }
 
     private void updateButtons() {
