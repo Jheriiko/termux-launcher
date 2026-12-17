@@ -140,10 +140,10 @@ public class SmartSpeakerService extends Service {
     private final Runnable followUpTimeoutRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isRunning && activeCommandMode && !STATE_SPEAKING.equals(currentState)) {
-                activeCommandMode = false;
+            if (isRunning && !STATE_SPEAKING.equals(currentState)) {
+                activeCommandMode = true;
                 followUpTurn = false;
-                setState(STATE_WAKE_WAIT, 0f, "Di \"Oye Jarvis\"...");
+                setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
                 scheduleListen(250);
             }
         }
@@ -175,10 +175,9 @@ public class SmartSpeakerService extends Service {
                 activeCommandMode = true;
                 followUpTurn = true;
                 playChime(ToneGenerator.TONE_PROP_ACK, 90);
-                setState(STATE_LISTENING_CMD, 0f, "Te escucho (seguimiento)...");
-                scheduleListen(320);
+                setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
                 handler.removeCallbacks(followUpTimeoutRunnable);
-                handler.postDelayed(followUpTimeoutRunnable, 8500);
+                scheduleListen(320);
             }
             return START_STICKY;
         }
@@ -294,7 +293,7 @@ public class SmartSpeakerService extends Service {
     private void bootSpeaker() {
         isRunning = true;
         getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).edit().putBoolean("smart_speaker_on", true).apply();
-        startForegroundCompat(buildNotification("Escuchando \"Oye Jarvis\"..."));
+        startForegroundCompat(buildNotification("Jarvis escuchando (continuo)..."));
         showFloatingBubble();
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -304,9 +303,9 @@ public class SmartSpeakerService extends Service {
             }
         } catch (Exception ignored) {}
 
-        activeCommandMode = false;
+        activeCommandMode = true;
         followUpTurn = false;
-        setState(STATE_WAKE_WAIT, 0f, "Di \"Oye Jarvis\"...");
+        setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
         scheduleListen(200);
     }
 
@@ -560,7 +559,7 @@ public class SmartSpeakerService extends Service {
                         if (activeCommandMode) {
                             setState(STATE_LISTENING_CMD, 1f, followUpTurn ? "Te escucho..." : "✨ Dime qué necesitas...");
                         } else {
-                            setState(STATE_WAKE_WAIT, 0f, "Di \"Oye Jarvis\"...");
+                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
                         }
                     }
                     @Override public void onBeginningOfSpeech() {
@@ -596,7 +595,7 @@ public class SmartSpeakerService extends Service {
                         if (activeCommandMode) {
                             activeCommandMode = false;
                             followUpTurn = false;
-                            setState(STATE_WAKE_WAIT, 0f, "Di \"Oye Jarvis\"...");
+                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
                         }
                         if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
                             destroyRecognizer();
@@ -623,31 +622,21 @@ public class SmartSpeakerService extends Service {
                             ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
                         String heard = (list != null && !list.isEmpty()) ? list.get(0).trim() : "";
 
-                        if (!activeCommandMode) {
-                            String wakeRest = extractWakeCommand(heard);
-                            if (wakeRest != null) {
-                                if (wakeRest.isEmpty()) {
-                                    triggerActiveCapture(null);
-                                } else if (!handleInstantDeviceAction(wakeRest.toLowerCase(Locale.ROOT))) {
-                                    triggerActiveCapture(wakeRest);
-                                }
-                            } else {
-                                scheduleListen(200);
-                            }
+                        handler.removeCallbacks(followUpTimeoutRunnable);
+                        activeCommandMode = true;
+                        followUpTurn = false;
+                        if (heard.isEmpty()) {
+                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
+                            scheduleListen(250);
+                            return;
+                        }
+                        String stripped = extractWakeCommand(heard);
+                        String finalCmd = (stripped != null && !stripped.isEmpty()) ? stripped : heard;
+                        if (!handleInstantDeviceAction(finalCmd.toLowerCase(Locale.ROOT))) {
+                            dispatchUserCommand(finalCmd);
                         } else {
-                            handler.removeCallbacks(followUpTimeoutRunnable);
-                            activeCommandMode = false;
-                            followUpTurn = false;
-                            if (heard.isEmpty()) {
-                                setState(STATE_WAKE_WAIT, 0f, "Di \"Oye Jarvis\"...");
-                                scheduleListen(250);
-                                return;
-                            }
-                            String stripped = extractWakeCommand(heard);
-                            String finalCmd = (stripped != null && !stripped.isEmpty()) ? stripped : heard;
-                            if (!handleInstantDeviceAction(finalCmd.toLowerCase(Locale.ROOT))) {
-                                dispatchUserCommand(finalCmd);
-                            }
+                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
+                            scheduleListen(250);
                         }
                     }
                     @Override public void onEvent(int eventType, Bundle params) {}
