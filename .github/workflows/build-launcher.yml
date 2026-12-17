@@ -25,7 +25,7 @@ jobs:
 
       - name: Cache Termux:X11 (lorie.aar)
         id: cache-lorie
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             app/libs/lorie-debug.aar
