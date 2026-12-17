@@ -175,7 +175,7 @@ public class SmartSpeakerService extends Service {
                 activeCommandMode = true;
                 followUpTurn = true;
                 playChime(ToneGenerator.TONE_PROP_ACK, 90);
-                setState(STATE_LISTENING_CMD, 0f, "Te escucho (45s)...");
+                setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
                 handler.removeCallbacks(followUpTimeoutRunnable);
                 handler.postDelayed(followUpTimeoutRunnable, 45000);
                 scheduleListen(320);
@@ -294,7 +294,7 @@ public class SmartSpeakerService extends Service {
     private void bootSpeaker() {
         isRunning = true;
         getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).edit().putBoolean("smart_speaker_on", true).apply();
-        startForegroundCompat(buildNotification("Escucha continua · di Maribel o Jarvis"));
+        startForegroundCompat(buildNotification("Maribel / Jarvis · charla continua"));
         showFloatingBubble();
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -626,37 +626,27 @@ public class SmartSpeakerService extends Service {
                         String heard = (list != null && !list.isEmpty()) ? list.get(0).trim() : "";
 
                         if (heard.isEmpty()) {
-                            setState(STATE_LISTENING_CMD, 0f, followUpTurn ? "Te escucho..." : "Di «Maribel» o «Jarvis»...");
+                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
                             scheduleListen(250);
                             return;
                         }
-                        String wakeRest = extractWakeCommand(heard);
-                        if (!followUpTurn && wakeRest == null) {
-                            // Ignorar voces del TV o conversaciones sin orden directa
-                            setState(STATE_LISTENING_CMD, 0f, "Di «Maribel» o «Jarvis»...");
-                            scheduleListen(220);
-                            return;
-                        }
                         handler.removeCallbacks(followUpTimeoutRunnable);
+                        String wakeRest = extractWakeCommand(heard);
                         if (wakeRest != null && wakeRest.isEmpty()) {
-                            // Solo dijo "Maribel" o "Jarvis": abrir ventana de 45 s
                             activeCommandMode = true;
                             followUpTurn = true;
                             playChime(ToneGenerator.TONE_PROP_ACK, 90);
-                            setState(STATE_LISTENING_CMD, 0f, "Dime tu orden...");
-                            handler.postDelayed(followUpTimeoutRunnable, 45000);
+                            setState(STATE_LISTENING_CMD, 0f, "Dime, te escucho...");
                             scheduleListen(220);
                             return;
                         }
                         String finalCmd = (wakeRest != null && !wakeRest.isEmpty()) ? wakeRest : heard;
-                        followUpTurn = false;
+                        activeCommandMode = true;
+                        followUpTurn = true;
                         if (!handleInstantDeviceAction(finalCmd.toLowerCase(Locale.ROOT))) {
                             dispatchUserCommand(finalCmd);
                         } else {
-                            activeCommandMode = true;
-                            followUpTurn = true;
-                            setState(STATE_LISTENING_CMD, 0f, "Te escucho (45s)...");
-                            handler.postDelayed(followUpTimeoutRunnable, 45000);
+                            setState(STATE_LISTENING_CMD, 0f, "Te escucho...");
                             scheduleListen(250);
                         }
                     }

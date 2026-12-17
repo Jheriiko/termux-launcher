@@ -35,6 +35,7 @@ public class JarvisVoiceActivity extends Activity {
     private TextView tvStatus;
     private TextView tvHint;
     private TextView tvLastCmd;
+    private final java.util.ArrayList<String> miniHist = new java.util.ArrayList<String>();
     private TextView tvModeSub;
 
     private float swipeStartX = 0f;
@@ -54,8 +55,15 @@ public class JarvisVoiceActivity extends Activity {
             } else if (SmartSpeakerService.BROADCAST_COMMAND.equals(act)) {
                 String cmd = intent.getStringExtra("command");
                 if (cmd != null && cmd.trim().length() > 0) {
-                    tvLastCmd.setText("Tú: \"" + cmd.trim() + "\"");
-                    tvStatus.setText("Procesando orden…");
+                    miniHist.add("Tú: " + cmd.trim());
+                    while (miniHist.size() > 3) miniHist.remove(0);
+                    StringBuilder mh = new StringBuilder();
+                    for (int k = 0; k < miniHist.size(); k++) {
+                        if (k > 0) mh.append("\n");
+                        mh.append(miniHist.get(k));
+                    }
+                    tvLastCmd.setText(mh.toString());
+                    tvStatus.setText("Pensando / Respondiendo…");
                     tvHint.setText("Ejecutando con Jarvis (Termux / Root / Autoresponder)");
                     setMicColor("#F59E0B", "#78350F");
                     // Mantener esta pantalla visible sin saltar a AiActivity
@@ -204,6 +212,20 @@ public class JarvisVoiceActivity extends Activity {
         tvLastCmd.setPadding(dp(12), dp(26), dp(12), 0);
         center.addView(tvLastCmd);
 
+        TextView btnQuiet = makeChip("⏹ Callar (seguir escuchando)", "#334155", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    Intent b = new Intent(SmartSpeakerService.BROADCAST_STOP_SPEAKING);
+                    b.setPackage(getPackageName());
+                    sendBroadcast(b);
+                } catch (Throwable ignore) {}
+                Toast.makeText(JarvisVoiceActivity.this, "Silenciado", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qLp.topMargin = dp(20);
+        center.addView(btnQuiet, qLp);
+
         root.addView(center, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // Pie informativo discreto
@@ -274,7 +296,7 @@ public class JarvisVoiceActivity extends Activity {
     private void syncFromService() {
         if (SmartSpeakerService.isRunning) {
             String st = SmartSpeakerService.currentState;
-            renderState(st == null ? "LISTENING" : st, 0f, "Di «Maribel» o «Jarvis» + tu orden");
+            renderState(st == null ? "LISTENING" : st, 0f, "Háblame natural o dame una orden");
         } else {
             renderOff();
         }

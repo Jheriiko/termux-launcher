@@ -1181,7 +1181,7 @@ public class AiActivity extends Activity {
 
 
 
-    private static final String[] PROVIDERS = {"openai", "gemini", "claude", "nvidia", "openrouter"};
+    private static final String[] PROVIDERS = {"openai", "gemini", "claude", "nvidia", "openrouter", "freellmapi", "opencode"};
     private static final String[] MODES = {"paso", "auto", "total"};
     private volatile boolean limpio = true;
 
@@ -1992,6 +1992,8 @@ public class AiActivity extends Activity {
         if ("claude".equals(prov)) return "claude-sonnet-4-5";
         if ("nvidia".equals(prov)) return "meta/llama-3.1-70b-instruct";
         if ("openrouter".equals(prov)) return "openai/gpt-4o-mini";
+        if ("freellmapi".equals(prov)) return "auto";
+        if ("opencode".equals(prov)) return "glm-5.3";
         return "gpt-4o-mini";
     }
 
@@ -2003,6 +2005,8 @@ public class AiActivity extends Activity {
         }
         if ("nvidia".equals(prov)) return "https://integrate.api.nvidia.com/v1";
         if ("openrouter".equals(prov)) return "https://openrouter.ai/api/v1";
+        if ("freellmapi".equals(prov)) return "http://localhost:3001/v1";
+        if ("opencode".equals(prov)) return "https://opencode.ai/inference/openai/v1";
         return "https://api.openai.com/v1";
     }
 
@@ -2200,14 +2204,237 @@ public class AiActivity extends Activity {
                 .show();
     }
 
+    private void openLiveModelPicker(final Properties p) {
+        final String curProv = provider(p);
+        final String curKey = p.getProperty("clave", "").trim();
+        final String curModel = p.getProperty("modelo", "").trim();
+        toast("Consultando modelos activos de " + curProv + "...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<String> found = new ArrayList<String>();
+                String note = "en vivo";
+                File cacheF = new File(devDir(), "models_" + curProv + ".txt");
+                try {
+                    String listUrl;
+                    boolean useBearer = true;
+                    boolean useAnthropic = false;
+                    if ("gemini".equals(curProv)) {
+                        listUrl = "https://generativelanguage.googleapis.com/v1beta/models?key=" + curKey;
+                        useBearer = false;
+                    } else if ("claude".equals(curProv)) {
+                        listUrl = "https://api.anthropic.com/v1/models";
+                        useBearer = false;
+                        useAnthropic = true;
+                    } else if ("opencode".equals(curProv)) {
+                        listUrl = "https://opencode.ai/inference/v1/models";
+                    } else {
+                        listUrl = baseUrl(p, curProv) + "/models";
+                    }
+                    HttpURLConnection c = (HttpURLConnection) new URL(listUrl).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(12000);
+                    if (useBearer && curKey.length() > 0) c.setRequestProperty("Authorization", "Bearer " + curKey);
+                    if (useAnthropic && curKey.length() > 0) {
+                        c.setRequestProperty("x-api-key", curKey);
+                        c.setRequestProperty("anthropic-version", "2023-06-01");
+                    }
+                    int code = c.getResponseCode();
+                    if (code >= 200 && code < 300) {
+                        String body = readAll(c.getInputStream());
+                        JSONObject root = new JSONObject(body);
+                        if ("gemini".equals(curProv)) {
+                            JSONArray arr = root.optJSONArray("models");
+                            List<String> flashFirst = new ArrayList<String>();
+                            List<String> others = new ArrayList<String>();
+                            if (arr != null) {
+                                for (int i = 0; i < arr.length(); i++) {
+                                    JSONObject mo = arr.getJSONObject(i);
+                                    JSONArray methods = mo.optJSONArray("supportedGenerationMethods");
+                                    boolean okGen = false;
+                                    if (methods != null) {
+                                        for (int j = 0; j < methods.length(); j++) {
+                                            if ("generateContent".equals(methods.optString(j))) { okGen = true; break; }
+                                        }
+                                    }
+                                    if (!okGen) continue;
+                                    String id = mo.optString("name", "").replace("models/", "").trim();
+                                    if (id.length() == 0) continue;
+                                    if (id.contains("flash")) flashFirst.add(id);
+                                    else others.add(id);
+                                }
+                            }
+                            found.addAll(flashFirst);
+                            found.addAll(others);
+                        } else {
+                            JSONArray arr = root.optJSONArray("data");
+                            List<String> freeFirst = new ArrayList<String>();
+                            List<String> paid = new ArrayList<String>();
+                            if (arr != null) {
+                                for (int i = 0; i < arr.length(); i++) {
+                                    JSONObject mo = arr.getJSONObject(i);
+                                    String id = mo.optString("id", "").trim();
+                                    if (id.length() == 0) continue;
+                                    if ("openrouter".equals(curProv)) {
+                                        if (id.contains(":free")) freeFirst.add(id);
+                                    } else {
+                                        paid.add(id);
+                                    }
+                                }
+                            }
+                            if ("freellmapi".equals(curProv)) found.add("auto");
+                            found.addAll(freeFirst);
+                            if (!"openrouter".equals(curProv) || freeFirst.isEmpty()) found.addAll(paid);
+                        }
+                        if (!found.isEmpty()) {
+                            StringBuilder cb = new StringBuilder();
+                            for (String m : found) cb.append(m).append('\n');
+                            writeText(cacheF, cb.toString());
+                        }
+                    } else {
+                        note = "HTTP " + code;
+                    }
+                } catch (Exception e) {
+                    note = "sin red";
+                }
+                if (found.isEmpty() && cacheF.exists()) {
+                    try {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(cacheF), "UTF-8"));
+                        String ln;
+                        while ((ln = br.readLine()) != null) {
+                            String t = ln.trim();
+                            if (t.length() > 0) found.add(t);
+                        }
+                        br.close();
+                        note = "caché local";
+                    } catch (Exception ignore) {}
+                }
+                if (found.isEmpty()) {
+                    if ("freellmapi".equals(curProv)) found.add("auto");
+                    else if ("gemini".equals(curProv)) { found.add("gemini-3.5-flash-lite"); found.add("gemini-2.5-flash-lite"); found.add("gemini-2.5-flash"); }
+                    else if ("nvidia".equals(curProv)) { found.add("nvidia/llama-3.1-nemotron-70b-instruct"); found.add("nvidia/llama-3.3-nemotron-super-49b-v1"); }
+                    else if ("openrouter".equals(curProv)) { found.add("google/gemini-2.0-flash-exp:free"); found.add("meta-llama/llama-3.3-70b-instruct:free"); }
+                    else if ("opencode".equals(curProv)) { found.add("glm-5.3"); }
+                    else if ("claude".equals(curProv)) { found.add("claude-sonnet-4-5"); }
+                    else { found.add("gpt-4o-mini"); }
+                    note = "lista base";
+                }
+                if (found.size() > 60) {
+                    List<String> cut = new ArrayList<String>(found.subList(0, 60));
+                    found.clear();
+                    found.addAll(cut);
+                }
+                final String finalNote = note;
+                final String[] items = new String[found.size() + 1];
+                for (int i = 0; i < found.size(); i++) items[i] = found.get(i);
+                items[found.size()] = "Personalizado (escribir otro)...";
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        builder().setTitle("Modelos " + curProv + " (" + finalNote + ")")
+                            .setItems(items, new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int idx) {
+                                    if (idx == items.length - 1) {
+                                        promptText("Modelo personalizado (" + curProv + ")", curModel, false, new TextCb() {
+                                            @Override public void done(String s) {
+                                                confSet("modelo", s);
+                                                refreshStatus();
+                                            }
+                                        });
+                                    } else {
+                                        confSet("modelo", items[idx]);
+                                        refreshStatus();
+                                    }
+                                }
+                            })
+                            .setNegativeButton("Cancelar", null)
+                            .show();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void testCurrentModel(final Properties p) {
+        final String curProv = provider(p);
+        final String curModel = modelOf(p, curProv);
+        final String curKey = p.getProperty("clave", "").trim();
+        toast("Probando " + curProv + " / " + curModel + "...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                long t0 = System.currentTimeMillis();
+                String resultMsg;
+                try {
+                    String url;
+                    JSONObject body = new JSONObject();
+                    HttpURLConnection c;
+                    if ("gemini".equals(curProv)) {
+                        url = "https://generativelanguage.googleapis.com/v1beta/models/" + curModel + ":generateContent?key=" + curKey;
+                        JSONArray contents = new JSONArray();
+                        contents.put(new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", "Responde solo OK"))));
+                        body.put("contents", contents);
+                        c = (HttpURLConnection) new URL(url).openConnection();
+                    } else if ("claude".equals(curProv)) {
+                        String u = p.getProperty("url", "").trim();
+                        url = u.length() > 0 ? u : "https://api.anthropic.com/v1/messages";
+                        body.put("model", curModel).put("max_tokens", 16);
+                        body.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "Responde solo OK")));
+                        c = (HttpURLConnection) new URL(url).openConnection();
+                        c.setRequestProperty("x-api-key", curKey);
+                        c.setRequestProperty("anthropic-version", "2023-06-01");
+                    } else {
+                        url = baseUrl(p, curProv) + "/chat/completions";
+                        body.put("model", curModel).put("max_tokens", 16);
+                        body.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "Responde solo OK")));
+                        c = (HttpURLConnection) new URL(url).openConnection();
+                        if (curKey.length() > 0) c.setRequestProperty("Authorization", "Bearer " + curKey);
+                    }
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(15000);
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    OutputStream os = c.getOutputStream();
+                    os.write(body.toString().getBytes("UTF-8"));
+                    os.close();
+                    int code = c.getResponseCode();
+                    long ms = System.currentTimeMillis() - t0;
+                    if (code >= 200 && code < 300) {
+                        resultMsg = "✅ OK (" + ms + " ms)
+Proveedor: " + curProv + "
+Modelo: " + curModel;
+                    } else {
+                        String err = readAll(c.getErrorStream());
+                        resultMsg = "❌ Error HTTP " + code + " (" + ms + " ms)
+" + shorten(err, 220);
+                    }
+                } catch (Exception e) {
+                    resultMsg = "❌ Fallo de conexión:
+" + e.getMessage();
+                }
+                final String msg = resultMsg;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        builder().setTitle("Prueba de modelo").setMessage(msg).setPositiveButton("OK", null).show();
+                    }
+                });
+            }
+        }).start();
+    }
+
     private void showSettings() {
         Properties p = conf();
         String prov = provider(p);
         String key = p.getProperty("clave", "").trim();
+        String curUrl = p.getProperty("url", "").trim();
         final String[] opts = new String[]{
                 "Proveedor: " + prov,
-                "Modelo: " + modelOf(p, prov),
+                "Modelo (en vivo + custom): " + modelOf(p, prov),
                 "Clave: " + (key.length() == 0 ? "(vacía)" : "guardada"),
+                "URL base: " + (curUrl.length() == 0 ? "(por defecto)" : curUrl),
+                "Probar modelo ahora",
                 "Modo: " + mode(p) + "  (paso = confirmo cada comando)",
                 "Pasos máximos: " + ("0".equals(p.getProperty("pasos", "0").trim()) ? "sin límite" : p.getProperty("pasos", "0").trim()),
                 "Enviar captura del escritorio: " + ("1".equals(p.getProperty("captura", "0").trim()) ? "sí" : "no"),
@@ -2241,13 +2468,7 @@ public class AiActivity extends Activity {
         if (which == 0) {
             pick("Proveedor", PROVIDERS, "proveedor");
         } else if (which == 1) {
-            promptText("Modelo (vacío = por defecto)", p.getProperty("modelo", "").trim(), false, new TextCb() {
-                @Override
-                public void done(String s) {
-                    confSet("modelo", s);
-                    refreshStatus();
-                }
-            });
+            openLiveModelPicker(p);
         } else if (which == 2) {
             promptText("Clave de API", "", true, new TextCb() {
                 @Override
@@ -2257,8 +2478,18 @@ public class AiActivity extends Activity {
                 }
             });
         } else if (which == 3) {
-            pick("Modo", MODES, "modo");
+            promptText("URL base (vacío = por defecto; ej. http://localhost:3001/v1)", p.getProperty("url", "").trim(), false, new TextCb() {
+                @Override
+                public void done(String s) {
+                    confSet("url", s);
+                    refreshStatus();
+                }
+            });
         } else if (which == 4) {
+            testCurrentModel(p);
+        } else if (which == 5) {
+            pick("Modo", MODES, "modo");
+        } else if (which == 6) {
             promptText("Pasos máximos (0 = sin límite)", p.getProperty("pasos", "0").trim(), false, new TextCb() {
                 @Override
                 public void done(String s) {
@@ -2273,15 +2504,15 @@ public class AiActivity extends Activity {
                     confSet("pasos", String.valueOf(n));
                 }
             });
-        } else if (which == 5) {
+        } else if (which == 7) {
             boolean on = "1".equals(p.getProperty("captura", "0").trim());
             confSet("captura", on ? "0" : "1");
             toast(on ? "Ya no se envía la captura" : "Se enviará ~/.termux-dev/captura.png junto a tu mensaje");
-        } else if (which == 6) {
+        } else if (which == 8) {
             grantPermissions();
-        } else if (which == 7) {
+        } else if (which == 9) {
             askWriteSettings();
-        } else {
+        } else if (which == 10) {
             if (running) {
                 toast("Detén la tarea primero");
                 return;
@@ -3077,6 +3308,19 @@ public class AiActivity extends Activity {
         for (int step = 0; step < 40; step++) {
             java.util.List<String> cmds = extractArExecBlocks(reply);
             String assistantText = extractArAssistantText(reply);
+            java.util.regex.Matcher sayM = java.util.regex.Pattern
+                    .compile("<say>([\\s\\S]*?)</say>", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(assistantText);
+            while (sayM.find()) {
+                final String sayTxt = sayM.group(1).trim();
+                if (sayTxt.length() > 0 && !sayTxt.equalsIgnoreCase("[IGNORAR]")) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            speakArReply(sayTxt);
+                        }
+                    });
+                }
+            }
             boolean wantsVision = assistantText.contains("<vision");
             if (cmds.isEmpty() && !wantsVision) break;
 
@@ -3116,8 +3360,10 @@ public class AiActivity extends Activity {
         final String verifiedSpoken = runHotPostTurnHook(hookUserCtx, finalSpoken);
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                if (verifiedSpoken == null || verifiedSpoken.trim().equalsIgnoreCase("[IGNORAR]")) return;
-                speakArReply(verifiedSpoken);
+                if (verifiedSpoken == null) return;
+                String cleanFinal = verifiedSpoken.replaceAll("(?is)<say>[\\s\\S]*?</say>", "").trim();
+                if (cleanFinal.length() == 0 || cleanFinal.equalsIgnoreCase("[IGNORAR]")) return;
+                speakArReply(cleanFinal);
             }
         });
         return reply;
