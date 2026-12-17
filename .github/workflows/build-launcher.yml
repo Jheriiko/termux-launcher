@@ -62,7 +62,7 @@ jobs:
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
           chmod +x ./gradlew
-          ./gradlew assembleDebug "-Pandroid.aapt2FromMavenOverride=${ANDROID_HOME}/build-tools/34.0.0/aapt2" "-Pandroid.injected.build.abi=arm64-v8a"
+          ./gradlew assembleDebug "-Pandroid.aapt2FromMavenOverride=${ANDROID_HOME}/build-tools/34.0.0/aapt2"
 
 
       - name: Diagnóstico X11 (librerías nativas)
