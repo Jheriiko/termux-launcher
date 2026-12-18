@@ -234,7 +234,17 @@ public class AutoReplyActivity extends Activity {
 
         LinearLayout.LayoutParams tgClp = new LinearLayout.LayoutParams(-1, -2);
         tgClp.setMargins(0, 0, 0, dp(10));
-        box.addView(tgCard, Math.min(2, box.getChildCount()), tgClp);
+        android.view.View tgTarget = (tgCard.getParent() == box)
+                ? tgCard
+                : (tgCard.getParent() instanceof android.view.View && ((android.view.View) tgCard.getParent()).getParent() == box)
+                    ? (android.view.View) tgCard.getParent()
+                    : null;
+        if (tgTarget != null) {
+            box.removeView(tgTarget);
+            box.addView(tgTarget, Math.min(2, box.getChildCount()), tgClp);
+        } else if (tgCard.getParent() == null) {
+            box.addView(tgCard, Math.min(2, box.getChildCount()), tgClp);
+        }
 
         LinearLayout logCard = card("Registro en Vivo de Autorespuestas");
         final File logFile = new File(arConfDir(), "autoreply.log");
