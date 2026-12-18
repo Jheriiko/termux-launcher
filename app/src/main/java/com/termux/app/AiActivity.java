@@ -300,7 +300,7 @@ public class AiActivity extends Activity {
 
                 if (siriSpeakerBtn == null) {
                     siriSpeakerBtn = new android.widget.Button(this);
-                    siriSpeakerBtn.setText("🎙️ Jarvis Voz: OFF");
+                    siriSpeakerBtn.setText("🎙️ Voz IA: OFF");
                     siriSpeakerBtn.setTextSize(11f);
                     siriSpeakerBtn.setAllCaps(false);
                     siriSpeakerBtn.setTextColor(0xFFFFFFFF);
@@ -353,7 +353,7 @@ public class AiActivity extends Activity {
     private void renderSiriHud(String state, float rms, String hint) {
         boolean active = state != null && !SmartSpeakerService.STATE_OFF.equals(state);
         if (siriSpeakerBtn != null) {
-            siriSpeakerBtn.setText(active ? "🎙️ Jarvis Voz: ON" : "🎙️ Jarvis Voz: OFF");
+            siriSpeakerBtn.setText(active ? "🎙️ Voz IA: ON" : "🎙️ Voz IA: OFF");
             siriSpeakerBtn.setBackgroundColor(active ? 0xFF0D9488 : 0xFF1E293B);
         }
         if (siriHudCard != null) {
@@ -1098,9 +1098,6 @@ public class AiActivity extends Activity {
                     startActivity(i);
                 }
             }), lp);
-            topBar.addView(makeAiChip("🎙 Jarvis", Color.parseColor("#0EA5A4"), new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    Intent i = new Intent(AiActivity.this, AiActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
@@ -1698,7 +1695,18 @@ public class AiActivity extends Activity {
                         if (mr != null) try { mr.close(); } catch (Exception ignored) {}
                     }
                 }
-                final String finalTxt = out.length() == 0 ? "" : ("Tareas en vivo" + (memLine.length() > 0 ? " · " + memLine : "") + ":\n" + out.toString());
+                
+                // Últimas 4 líneas del registro en vivo
+                String activeLogPath = "/data/data/com.termux/files/home/.termux/jarvis_brain/live_log.txt";
+                java.util.regex.Matcher lm = java.util.regex.Pattern.compile("(/sdcard/Download/[^\s]+-log\.txt)").matcher(out.toString());
+                if (lm.find()) activeLogPath = lm.group(1);
+                String tail4 = readTailLines(activeLogPath, 4);
+                if (tail4.length() > 0) {
+                    if (out.length() > 0) out.append("\n");
+                    out.append("Registro (").append(new File(activeLogPath).getName()).append("):\n").append(tail4);
+                }
+                final String logPathCopy = activeLogPath;
+                final String finalTxt = out.length() == 0 ? "" : ("Tareas en vivo" + (memLine.length() > 0 ? " · " + memLine : "") + " (toca para ver log):\n" + out.toString());
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         if (activeTaskCardView == null || isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
@@ -1707,6 +1715,11 @@ public class AiActivity extends Activity {
                         } else {
                             activeTaskCardView.setText(finalTxt);
                             activeTaskCardView.setVisibility(View.VISIBLE);
+                            activeTaskCardView.setOnClickListener(new View.OnClickListener() {
+                                @Override public void onClick(View v) {
+                                    showLiveTaskLogDialog(logPathCopy);
+                                }
+                            });
                         }
                     }
                 });
@@ -2688,6 +2701,9 @@ public class AiActivity extends Activity {
     // ------------------------------------------------------------------
 
     private void stopTask() {
+        stopAllSpeechNow();
+        running = false;
+
         stopFlag = true;
         Process pr = current;
         if (pr != null) pr.destroy();
@@ -3790,4 +3806,41 @@ public class AiActivity extends Activity {
         }
     }
 
+
+    private String readTailLines(String path, int maxLines) {
+        BufferedReader br = null;
+        try {
+            File f = new File(path);
+            if (!f.exists() || f.length() == 0) return "";
+            java.util.LinkedList<String> q = new java.util.LinkedList<String>();
+            br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String ln;
+            while ((ln = br.readLine()) != null) {
+                String t = ln.trim();
+                if (t.length() == 0) continue;
+                q.add(t.length() > 140 ? t.substring(0, 140) + "..." : t);
+                while (q.size() > maxLines) q.removeFirst();
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String item : q) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(item);
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            if (br != null) try { br.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void showLiveTaskLogDialog(final String path) {
+        if (isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+        final String txt = readTailLines(path, 60);
+        String title = "Registro: " + new File(path).getName();
+        builder().setTitle(title)
+                 .setMessage(txt.length() > 0 ? txt : "(Sin líneas todavía)")
+                 .setPositiveButton("Cerrar", null)
+                 .show();
+    }
 }
