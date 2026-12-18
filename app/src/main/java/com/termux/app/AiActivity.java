@@ -3002,19 +3002,39 @@ public class AiActivity extends Activity {
             }
         });
     }
-
+    private String extractImagePrompt(String task) {
+        if (task == null) return null;
+        String t = task.trim();
+        String low = t.toLowerCase(Locale.ROOT);
+        String[] prefixes = {
+            "/img ", "/imagen ",
+            "genera una imagen del ", "genera una imagen de ", "genera una imagen ",
+            "genera imagen del ", "genera imagen de ", "genera imagen ",
+            "genérame una imagen del ", "genérame una imagen de ", "genérame una imagen ",
+            "generame una imagen del ", "generame una imagen de ", "generame una imagen ",
+            "crea una imagen del ", "crea una imagen de ", "crea una imagen ",
+            "crea imagen del ", "crea imagen de ", "crea imagen ",
+            "hazme una imagen del ", "hazme una imagen de ", "hazme una imagen ",
+            "haz una imagen del ", "haz una imagen de ", "haz una imagen ",
+            "dibújame ", "dibujame ", "dibuja ",
+            "generate an image of ", "generate an image ",
+            "create an image of ", "create an image ",
+            "draw "
+        };
+        for (String pf : prefixes) {
+            if (low.startsWith(pf) && t.length() > pf.length()) {
+                String p = t.substring(pf.length()).trim();
+                if (p.length() > 0) return p;
+            }
+        }
+        return null;
+    }
+    
     private void startTask(final String task) {
         if (task != null) {
             String trimmed = task.trim();
-            String lower = trimmed.toLowerCase(Locale.US);
-            if (lower.startsWith("/img ") || lower.startsWith("/imagen ")) {
-                final String imgPrompt = lower.startsWith("/img ")
-                        ? trimmed.substring(5).trim()
-                        : trimmed.substring(8).trim();
-                if (imgPrompt.length() == 0) {
-                    appendLog("Escribe un prompt después de /img o /imagen.");
-                    return;
-                }
+          final String imgPrompt = extractImagePrompt(task);
+          if (imgPrompt != null) {  
                 appendLog("Tú: " + trimmed);
                 appendLog("Generando imagen con Cloudflare Workers AI...");
                 new Thread(new Runnable() {
