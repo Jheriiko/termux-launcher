@@ -271,12 +271,6 @@
             </intent-filter>
         </activity>
         <activity
-            android:name="com.termux.app.JarvisVoiceActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
-        <activity
             android:name="com.termux.app.AiActivity"
             android:exported="false"
             android:launchMode="singleTop"

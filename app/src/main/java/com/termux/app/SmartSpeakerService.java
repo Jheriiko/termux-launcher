@@ -540,7 +540,7 @@ public class SmartSpeakerService extends Service {
     }
 
     private void bringAssistantToFront(String command) {
-        boolean jarvisOnScreen = JarvisVoiceActivity.isVisible;
+        boolean jarvisOnScreen = false;
         // Jarvis visible y AiActivity viva: la orden le llega por broadcast, no hay que saltar de pantalla.
         if (jarvisOnScreen && AiActivity.isAlive()) return;
         try {

@@ -241,7 +241,7 @@ public class AiActivity extends Activity {
                         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
                             @Override public void run() {
                                 try {
-                                    Intent j = new Intent(AiActivity.this, JarvisVoiceActivity.class);
+                                    Intent j = new Intent(AiActivity.this, AiActivity.class);
                                     j.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                                     startActivity(j);
                                     overridePendingTransition(0, 0);
@@ -474,8 +474,18 @@ public class AiActivity extends Activity {
     private void speakNativeGenderDirect(String raw, boolean isMale) {
         try {
             if (arTts == null) return;
-            String clean = raw.replaceAll("(?is)<[^>]+>", " ").replaceAll("[*#_`~]", "").replaceAll("\\s+", " ").trim();
+            if (!arTtsReady) return;
+            String clean = raw.replaceAll("```[\\s\\S]*?```", " ")
+                              .replaceAll("(?is)<think>[\\s\\S]*?</think>", " ")
+                              .replaceAll("(?is)<exec>[\\s\\S]*?</exec>", " ")
+                              .replaceAll("(?is)<vision\\s*/?>", " ")
+                              .replaceAll("(?is)<[^>]+>", " ")
+                              .replaceAll("https?://\\S+", " enlace ")
+                              .replaceAll("[*#_`~>]", " ")
+                              .replaceAll("\\s+", " ").trim();
             if (clean.isEmpty()) return;
+            if (clean.length() > 950) clean = clean.substring(0, 950);
+            notifySpeakerService(SmartSpeakerService.ACTION_TTS_START);
             arTts.setLanguage(new java.util.Locale("es", "CO"));
             arTts.setPitch(isMale ? 0.78f : 1.05f);
             arTts.setSpeechRate(1.02f);
@@ -498,6 +508,10 @@ public class AiActivity extends Activity {
     }
 
     private void speakArReply(String raw) {
+        if ((!arVoiceEnabled && !SmartSpeakerService.isRunning) || raw == null || raw.trim().isEmpty()) {
+            notifySpeakerService(SmartSpeakerService.ACTION_TTS_DONE);
+            return;
+        }
         final String rawCopy = raw;
         if (rawCopy != null && !rawCopy.trim().isEmpty()) {
             java.io.File hotTts = new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/tts_speak.py");
@@ -582,14 +596,23 @@ public class AiActivity extends Activity {
                                             return true;
                                         }
                                     });
-                                    mp.prepare();
-                                    activeHotPlayer = mp;
-                                    mp.start();
-                                    return;
+                                    try {
+                                        mp.prepare();
+                                        activeHotPlayer = mp;
+                                        mp.start();
+                                        return;
+                                    } catch (Exception pe) {
+                                        try { mp.release(); } catch (Exception ignored) {}
+                                        if (activeHotPlayer == mp) activeHotPlayer = null;
+                                        isJarvisSpeaking = false;
+                                        try { new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/.speaking_lock").delete(); } catch (Exception ignored) {}
+                                    }
                                 }
                             }
                             speakNativeGenderDirect(rawCopy, !res.contains("FEMALE"));
                         } catch (Exception e) {
+                            isJarvisSpeaking = false;
+                            try { new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/.speaking_lock").delete(); } catch (Exception ignored) {}
                             speakNativeGenderDirect(rawCopy, true);
                         }
                     }
@@ -1077,7 +1100,7 @@ public class AiActivity extends Activity {
             }), lp);
             topBar.addView(makeAiChip("🎙 Jarvis", Color.parseColor("#0EA5A4"), new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    Intent i = new Intent(AiActivity.this, JarvisVoiceActivity.class);
+                    Intent i = new Intent(AiActivity.this, AiActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
@@ -1183,7 +1206,7 @@ public class AiActivity extends Activity {
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                 } else {
-                    Intent i = new Intent(this, JarvisVoiceActivity.class);
+                    Intent i = new Intent(this, AiActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
@@ -1528,7 +1551,10 @@ public class AiActivity extends Activity {
                 chatMicPressed();
             }
         });
-        row.addView(mic, clp);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.rightMargin = dp(8);
+        row.addView(mic, mlp);
         input = new EditText(this);
         input.setHint("Escribe qué quieres que haga\u2026");
         input.setHintTextColor(cSub);
@@ -1585,9 +1611,9 @@ public class AiActivity extends Activity {
             th.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    if (isFinishing()) return;
+                    if (isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                     try {
-                        if (hasWindowFocus()) updateActiveTaskCardNow();
+                        updateActiveTaskCardNow();
                     } catch (Throwable ignore) {}
                     th.postDelayed(this, 3000L);
                 }
@@ -1598,52 +1624,94 @@ public class AiActivity extends Activity {
 
     private void updateActiveTaskCardNow() {
         if (activeTaskCardView == null) return;
-        try {
-            StringBuilder out = new StringBuilder();
-            File jf = new File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_jobs.txt");
-            if (jf.exists() && jf.length() > 0) {
-                BufferedReader jr = new BufferedReader(new InputStreamReader(new FileInputStream(jf), "UTF-8"));
-                String ln;
-                int jc = 0;
-                while ((ln = jr.readLine()) != null && jc < 3) {
-                    String t = ln.trim();
-                    if (t.length() == 0 || t.startsWith("#")) continue;
-                    if (out.length() > 0) out.append("\n");
-                    out.append("⚡ ").append(t);
-                    jc++;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final StringBuilder out = new StringBuilder();
+                BufferedReader jr = null;
+                try {
+                    File jf = new File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_jobs.txt");
+                    if (jf.exists() && jf.length() > 0) {
+                        jr = new BufferedReader(new InputStreamReader(new FileInputStream(jf), "UTF-8"));
+                        String ln;
+                        int jc = 0;
+                        while ((ln = jr.readLine()) != null && jc < 5) {
+                            String t = ln.trim();
+                            if (t.length() == 0 || t.startsWith("#")) continue;
+                            if (out.length() > 0) out.append("\n");
+                            out.append("⚡ ").append(t);
+                            jc++;
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (jr != null) try { jr.close(); } catch (Exception ignored) {}
                 }
-                jr.close();
-            }
-            File tf = new File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_task.md");
-            if (tf.exists() && tf.length() > 0) {
-                BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(tf), "UTF-8"));
-                StringBuilder sb = new StringBuilder();
-                String ln;
-                int count = 0;
-                boolean hasPending = false;
-                while ((ln = br.readLine()) != null && count < 4) {
-                    String t = ln.trim();
-                    if (t.length() == 0) continue;
-                    if (t.contains("[ ]") || t.contains("[/]")) hasPending = true;
-                    if (sb.length() > 0) sb.append("\n");
-                    sb.append(t);
-                    count++;
+                BufferedReader br = null;
+                try {
+                    File tf = new File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_task.md");
+                    if (tf.exists() && tf.length() > 0) {
+                        br = new BufferedReader(new InputStreamReader(new FileInputStream(tf), "UTF-8"));
+                        StringBuilder sb = new StringBuilder();
+                        String ln;
+                        int shown = 0;
+                        boolean hasPending = false;
+                        while ((ln = br.readLine()) != null) {
+                            String t = ln.trim();
+                            if (t.length() == 0) continue;
+                            if (t.contains("[ ]") || t.contains("[/]")) {
+                                hasPending = true;
+                                if (shown < 6) {
+                                    if (sb.length() > 0) sb.append("\n");
+                                    sb.append(t);
+                                    shown++;
+                                }
+                            }
+                        }
+                        if (hasPending && sb.length() > 0) {
+                            if (out.length() > 0) out.append("\n");
+                            out.append(sb.toString());
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (br != null) try { br.close(); } catch (Exception ignored) {}
                 }
-                br.close();
-                if (hasPending && sb.length() > 0) {
-                    if (out.length() > 0) out.append("\n");
-                    out.append(sb.toString());
+                // Mini monitor de RAM/Swap si hay tareas activas
+                String memLine = "";
+                if (out.length() > 0) {
+                    BufferedReader mr = null;
+                    try {
+                        mr = new BufferedReader(new InputStreamReader(new FileInputStream("/proc/meminfo"), "UTF-8"));
+                        long memAvail = -1, swapFree = -1, swapTot = -1;
+                        String ml;
+                        while ((ml = mr.readLine()) != null) {
+                            if (ml.startsWith("MemAvailable:")) memAvail = Long.parseLong(ml.replaceAll("[^0-9]", "")) / 1024L;
+                            else if (ml.startsWith("SwapFree:")) swapFree = Long.parseLong(ml.replaceAll("[^0-9]", "")) / 1024L;
+                            else if (ml.startsWith("SwapTotal:")) swapTot = Long.parseLong(ml.replaceAll("[^0-9]", "")) / 1024L;
+                        }
+                        if (memAvail >= 0) {
+                            memLine = "RAM libre: " + memAvail + " MB";
+                            if (swapTot > 0 && swapFree >= 0) memLine += " · Swap libre: " + swapFree + " MB";
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (mr != null) try { mr.close(); } catch (Exception ignored) {}
+                    }
                 }
+                final String finalTxt = out.length() == 0 ? "" : ("Tareas en vivo" + (memLine.length() > 0 ? " · " + memLine : "") + ":\n" + out.toString());
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (activeTaskCardView == null || isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+                        if (finalTxt.length() == 0) {
+                            activeTaskCardView.setVisibility(View.GONE);
+                        } else {
+                            activeTaskCardView.setText(finalTxt);
+                            activeTaskCardView.setVisibility(View.VISIBLE);
+                        }
+                    }
+                });
             }
-            if (out.length() == 0) {
-                activeTaskCardView.setVisibility(View.GONE);
-            } else {
-                activeTaskCardView.setText("Tareas en vivo:\n" + out.toString());
-                activeTaskCardView.setVisibility(View.VISIBLE);
-            }
-        } catch (Exception e) {
-            activeTaskCardView.setVisibility(View.GONE);
-        }
+        }).start();
     }
 
     private void updateButtons() {
@@ -2467,6 +2535,7 @@ public class AiActivity extends Activity {
                 final String msg = resultMsg;
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        if (isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                         builder().setTitle("Prueba de modelo").setMessage(msg).setPositiveButton("OK", null).show();
                     }
                 });
@@ -3370,7 +3439,7 @@ public class AiActivity extends Activity {
                             mr.setPackage(getPackageName());
                             mr.putExtra("reply", sayTxt);
                             sendBroadcast(mr);
-                            if (!JarvisVoiceActivity.isVisible) {
+                            if (true) {
                                 speakArReply(sayTxt);
                             }
                         }
@@ -3423,7 +3492,7 @@ public class AiActivity extends Activity {
                 mr.setPackage(getPackageName());
                 mr.putExtra("reply", cleanFinal);
                 sendBroadcast(mr);
-                if (!JarvisVoiceActivity.isVisible) {
+                if (true) {
                     speakArReply(cleanFinal);
                 }
             }
@@ -3437,33 +3506,51 @@ public class AiActivity extends Activity {
         int lastCode = 0;
         String lastErr = "";
         for (int attempt = 1; attempt <= maxTries; attempt++) {
-            HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
-            c.setConnectTimeout(20000);
-            c.setReadTimeout(90000);
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
-            for (Map.Entry<String, String> e : headers.entrySet()) {
-                c.setRequestProperty(e.getKey(), e.getValue());
+            HttpURLConnection c = null;
+            OutputStream os = null;
+            try {
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(90000);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    c.setRequestProperty(e.getKey(), e.getValue());
+                }
+                os = c.getOutputStream();
+                os.write(body.getBytes("UTF-8"));
+                os.close();
+                os = null;
+                int code = c.getResponseCode();
+                InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                String s = readAll(is);
+                if (code < 400) return s;
+                lastCode = code;
+                lastErr = s;
+                boolean retryable = (code == 429 || code == 500 || code == 502 || code == 503 || code == 504);
+                if (retryable && attempt < maxTries) {
+                    Thread.sleep(1500L * attempt);
+                    continue;
+                }
+                break;
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new Exception("Solicitud cancelada");
+            } catch (java.io.IOException ioe) {
+                lastErr = ioe.getMessage() != null ? ioe.getMessage() : ioe.getClass().getSimpleName();
+                if (attempt < maxTries) {
+                    try { Thread.sleep(1500L * attempt); } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new Exception("Solicitud cancelada");
+                    }
+                    continue;
+                }
+                throw new Exception("Error de red: " + shorten(lastErr, 220));
+            } finally {
+                if (os != null) try { os.close(); } catch (Exception ignored) {}
+                if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
             }
-            OutputStream os = c.getOutputStream();
-            os.write(body.getBytes("UTF-8"));
-            os.close();
-            int code = c.getResponseCode();
-            InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
-            String s = readAll(is);
-            if (code < 400) return s;
-            lastCode = code;
-            lastErr = s;
-            boolean retryable = (code == 429 || code == 500 || code == 502 || code == 503 || code == 504);
-            if (retryable && attempt < maxTries) {
-                try { Thread.sleep(1500L * attempt); } catch (InterruptedException ignore) {}
-                continue;
-            }
-            break;
-        }
-        if (lastCode == 503 || lastCode == 429) {
-            throw new Exception("El modelo está saturado en este momento (HTTP " + lastCode + "). Intenta de nuevo en unos segundos.");
         }
         throw new Exception("HTTP " + lastCode + ": " + shorten(lastErr, 220));
     }
@@ -3485,10 +3572,11 @@ public class AiActivity extends Activity {
             new java.io.File("/data/data/com.termux/files/home/.termux/jarvis_brain/.speaking_lock").delete();
         } catch (Exception ignored) {}
         try {
-            if (activeHotPlayer != null) {
-                if (activeHotPlayer.isPlaying()) activeHotPlayer.stop();
-                activeHotPlayer.release();
-                activeHotPlayer = null;
+            android.media.MediaPlayer _mp = activeHotPlayer;
+            activeHotPlayer = null;
+            if (_mp != null) {
+                try { if (_mp.isPlaying()) _mp.stop(); } catch (Exception ignored) {}
+                try { _mp.release(); } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {}
         try {

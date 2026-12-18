@@ -88,24 +88,17 @@ public class AutoReplyActivity extends Activity {
         LinearLayout navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setPadding(0, 0, 0, dp(10));
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        nlp.setMargins(dp(3), 0, dp(3), 0);
-
+        LinearLayout.LayoutParams nlp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp1.setMargins(dp(3), 0, dp(3), 0);
         navBar.addView(makeArChip("🏠 Inicio", C_FIELD, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Intent i = new Intent(AutoReplyActivity.this, HomeActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                 startActivity(i);
             }
-        }), nlp);
-        navBar.addView(makeArChip("🎙 Jarvis", C_FIELD, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Intent i = new Intent(AutoReplyActivity.this, JarvisVoiceActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                startActivity(i);
-                overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
-            }
-        }), nlp);
+        }), nlp1);
+        LinearLayout.LayoutParams nlp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp2.setMargins(dp(3), 0, dp(3), 0);
         navBar.addView(makeArChip("✦ IA", C_FIELD, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Intent i = new Intent(AutoReplyActivity.this, AiActivity.class);
@@ -113,10 +106,12 @@ public class AutoReplyActivity extends Activity {
                 startActivity(i);
                 overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
             }
-        }), nlp);
+        }), nlp2);
+        LinearLayout.LayoutParams nlp3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp3.setMargins(dp(3), 0, dp(3), 0);
         navBar.addView(makeArChip("💬 AutoResponder", 0xFF1F9D55, new View.OnClickListener() {
             @Override public void onClick(View v) {}
-        }), nlp);
+        }), nlp3);
         box.addView(navBar, 0);
 
         final File profFile = new File(arConfDir(), "autoreply_profile.conf");

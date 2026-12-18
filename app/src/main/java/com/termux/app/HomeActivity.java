@@ -957,7 +957,7 @@ public class HomeActivity extends Activity {
 
     private void openJarvis() {
         try {
-            Intent i = new Intent(this, JarvisVoiceActivity.class);
+            Intent i = new Intent(this, AiActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             startActivity(i);
         } catch (Exception e) {
@@ -3025,23 +3025,18 @@ public class HomeActivity extends Activity {
         iosTopNav = new LinearLayout(this);
         iosTopNav.setOrientation(LinearLayout.HORIZONTAL);
         iosTopNav.setPadding(dp(12), dp(8), dp(12), dp(4));
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        pillLp.setMargins(dp(3), 0, dp(3), 0);
-        iosTopNav.addView(makeTopPill("🏠 Inicio", true, new View.OnClickListener() {
-            @Override public void onClick(View v) { if (iosMainScroll != null) iosMainScroll.smoothScrollTo(0, 0); }
-        }), pillLp);
-        iosTopNav.addView(makeTopPill("🎙 Jarvis", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { openJarvis(); }
-        }), pillLp);
-        iosTopNav.addView(makeTopPill("✦ IA", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { openAi(); }
-        }), pillLp);
-        iosTopNav.addView(makeTopPill("💬 Auto", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { openAutoReply(); }
-        }), pillLp);
-        iosTopNav.addView(makeTopPill("⚙ Control", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { showControlCenter(); }
-        }), pillLp);
+        View.OnClickListener[] _hpL = new View.OnClickListener[] {
+            new View.OnClickListener() { @Override public void onClick(View v) { if (iosMainScroll != null) iosMainScroll.smoothScrollTo(0, 0); } },
+            new View.OnClickListener() { @Override public void onClick(View v) { openAi(); } },
+            new View.OnClickListener() { @Override public void onClick(View v) { openAutoReply(); } },
+            new View.OnClickListener() { @Override public void onClick(View v) { showControlCenter(); } }
+        };
+        String[] _hpT = new String[] { "🏠 Inicio", "✦ IA", "💬 Auto", "⚙ Control" };
+        for (int _pi = 0; _pi < _hpT.length; _pi++) {
+            LinearLayout.LayoutParams _plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            _plp.setMargins(dp(3), 0, dp(3), 0);
+            iosTopNav.addView(makeTopPill(_hpT[_pi], _pi == 0, _hpL[_pi]), _plp);
+        }
         FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         root.addView(iosTopNav, 0, topLp);
 
