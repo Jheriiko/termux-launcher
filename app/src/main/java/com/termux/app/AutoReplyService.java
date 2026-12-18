@@ -577,6 +577,10 @@ public class AutoReplyService extends NotificationListenerService {
         if (!c.enabled) return;
         String pkg = sbn.getPackageName();
         if (pkg == null || pkg.equals(getPackageName()) || !c.apps.contains(pkg)) return;
+        if (("org.telegram.messenger".equals(pkg) || "org.telegram.messenger.web".equals(pkg)) && shouldSkipTelegramNotif()) {
+            log("Telegram delegado al Userbot (sin doble respuesta)");
+            return;
+        }
         Notification n = sbn.getNotification();
         if (n == null || n.extras == null) return;
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
@@ -929,5 +933,34 @@ public class AutoReplyService extends NotificationListenerService {
         if (s == null) return "";
         String t = Normalizer.normalize(s.toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
         return t.replaceAll("\\p{M}+", "").trim();
+    }
+
+    private boolean shouldSkipTelegramNotif() {
+        try {
+            java.io.File cfg = new java.io.File("/data/data/com.termux/files/home/.termux-dev/telegram_userbot.json");
+            if (!cfg.exists()) return false;
+            java.io.FileInputStream fis = new java.io.FileInputStream(cfg);
+            byte[] buf = new byte[(int) Math.min(cfg.length(), 16384)];
+            int n = fis.read(buf);
+            fis.close();
+            if (n <= 0) return false;
+            org.json.JSONObject jo = new org.json.JSONObject(new String(buf, 0, n, "UTF-8"));
+            String mode = jo.optString("mode", "notifications").trim().toLowerCase(Locale.ROOT);
+            if ("userbot".equals(mode)) return true;
+            if ("hybrid".equals(mode)) {
+                java.io.File st = new java.io.File("/data/data/com.termux/files/home/.termux-dev/tg_userbot.status");
+                java.io.File pf = new java.io.File("/data/data/com.termux/files/home/.termux-dev/tg_userbot.pid");
+                if (st.exists() && pf.exists()) {
+                    java.io.FileInputStream sf = new java.io.FileInputStream(st);
+                    byte[] sb = new byte[(int) Math.min(st.length(), 512)];
+                    int sn = sf.read(sb);
+                    sf.close();
+                    if (sn > 0 && new String(sb, 0, sn, "UTF-8").toUpperCase(Locale.ROOT).startsWith("ACTIVO")) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 }

@@ -164,6 +164,78 @@ public class AutoReplyActivity extends Activity {
             box.addView(profCard, Math.min(1, box.getChildCount()), clp);
         }
 
+        // Tarjeta Telegram: 2 métodos de respuesta (Notificaciones / Userbot / Híbrido)
+        final File tgCfgFile = new File("/data/data/com.termux/files/home/.termux-dev/telegram_userbot.json");
+        final File tgStatusFile = new File("/data/data/com.termux/files/home/.termux-dev/tg_userbot.status");
+        String tgCurMode = "hybrid";
+        try {
+            if (tgCfgFile.exists()) {
+                org.json.JSONObject jo = new org.json.JSONObject(readSmallFile(tgCfgFile, "{}"));
+                tgCurMode = jo.optString("mode", "hybrid").trim().toLowerCase();
+            }
+        } catch (Exception ignored) {}
+        String tgSt = readSmallFile(tgStatusFile, "DETENIDO").trim();
+
+        LinearLayout tgCard = card("Telegram: 2 métodos de respuesta");
+        TextView tgInfo = new TextView(this);
+        tgInfo.setText("Estado Userbot: " + tgSt + "\nModo activo: " + tgCurMode);
+        tgInfo.setTextColor(C_SUB);
+        tgInfo.setTextSize(12f);
+        tgInfo.setPadding(0, 0, 0, dp(8));
+        tgCard.addView(tgInfo);
+
+        LinearLayout tgModes = new LinearLayout(this);
+        tgModes.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] tgOpts = new String[][]{
+            {"🔔 Notif.", "notifications"},
+            {"🤖 Userbot", "userbot"},
+            {"⚡ Híbrido", "hybrid"}
+        };
+        for (final String[] opt : tgOpts) {
+            boolean active = opt[1].equals(tgCurMode);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+            tlp.setMargins(dp(2), 0, dp(2), 0);
+            tgModes.addView(makeArChip(opt[0], active ? 0xFF0088CC : C_FIELD, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    try {
+                        org.json.JSONObject jo = tgCfgFile.exists()
+                                ? new org.json.JSONObject(readSmallFile(tgCfgFile, "{}"))
+                                : new org.json.JSONObject();
+                        jo.put("mode", opt[1]);
+                        writeSmallFile(tgCfgFile, jo.toString(2));
+                        Toast.makeText(AutoReplyActivity.this, "Telegram modo: " + opt[1], Toast.LENGTH_SHORT).show();
+                        render();
+                    } catch (Exception e) {
+                        Toast.makeText(AutoReplyActivity.this, "Error guardando modo: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    }
+                }
+            }), tlp);
+        }
+        tgCard.addView(tgModes);
+
+        LinearLayout tgBtns = new LinearLayout(this);
+        tgBtns.setOrientation(LinearLayout.HORIZONTAL);
+        tgBtns.setPadding(0, dp(8), 0, 0);
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        blp1.setMargins(dp(2), 0, dp(2), 0);
+        tgBtns.addView(makeArChip("▶ Iniciar Userbot", 0xFF1F9D55, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                runTgCtl("start");
+            }
+        }), blp1);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        blp2.setMargins(dp(2), 0, dp(2), 0);
+        tgBtns.addView(makeArChip("⏹ Detener Userbot", 0xFFB00020, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                runTgCtl("stop");
+            }
+        }), blp2);
+        tgCard.addView(tgBtns);
+
+        LinearLayout.LayoutParams tgClp = new LinearLayout.LayoutParams(-1, -2);
+        tgClp.setMargins(0, 0, 0, dp(10));
+        box.addView(tgCard, Math.min(2, box.getChildCount()), tgClp);
+
         LinearLayout logCard = card("Registro en Vivo de Autorespuestas");
         final File logFile = new File(arConfDir(), "autoreply.log");
         String logs = readSmallFile(logFile, "Aún no hay respuestas registradas en autoreply.log");
@@ -814,5 +886,46 @@ public class AutoReplyActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+    private void runTgCtl(final String cmd) {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String msg;
+                try {
+                    ProcessBuilder pb = new ProcessBuilder(
+                        "/data/data/com.termux/files/usr/bin/bash",
+                        "/data/data/com.termux/files/home/.local/bin/tg-userbot-ctl",
+                        cmd
+                    );
+                    java.util.Map<String, String> env = pb.environment();
+                    env.put("HOME", "/data/data/com.termux/files/home");
+                    env.put("PREFIX", "/data/data/com.termux/files/usr");
+                    env.put("PATH", "/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin");
+                    env.put("LD_LIBRARY_PATH", "/data/data/com.termux/files/usr/lib");
+                    pb.redirectErrorStream(true);
+                    Process p = pb.start();
+                    java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) {
+                        if (sb.length() > 0) sb.append(" ");
+                        sb.append(ln.trim());
+                    }
+                    br.close();
+                    p.waitFor();
+                    msg = sb.length() > 0 ? sb.toString() : ("Listo: " + cmd);
+                } catch (Exception e) {
+                    msg = "Error Userbot: " + e.getMessage();
+                }
+                final String outMsg = msg;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        Toast.makeText(AutoReplyActivity.this, outMsg, Toast.LENGTH_SHORT).show();
+                        render();
+                    }
+                });
+            }
+        }).start();
     }
 }
