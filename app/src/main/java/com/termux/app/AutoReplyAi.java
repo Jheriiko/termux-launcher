@@ -105,7 +105,7 @@ final class AutoReplyAi {
             out = r.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
         }
         out = out == null ? "" : out.trim();
-        if (out.length() > 1200) out = out.substring(0, 1200);
+        if (out.length() > 600) out = out.substring(0, 600);
         if (out.length() == 0) throw new Exception("la IA devolvio una respuesta vacia");
         return out;
     }

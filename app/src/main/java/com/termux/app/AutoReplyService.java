@@ -41,6 +41,8 @@ import java.util.regex.Pattern;
  * ~/.termux-dev/autorespuesta.log
  */
 public class AutoReplyService extends NotificationListenerService {
+    private static volatile long LAST_GLOBAL_SEND_MS = 0L;
+
     public static volatile AutoReplyService instance;
     /** v45: notificaciones sin leer por app, para las insignias del escritorio. */
     public static final java.util.concurrent.ConcurrentHashMap<String, Integer> BADGES =
@@ -633,7 +635,11 @@ public class AutoReplyService extends NotificationListenerService {
             String dayKey = who + "|" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
             Integer cnt = perDay.get(dayKey);
             if (c.maxPerDay > 0 && cnt != null && cnt >= c.maxPerDay) return;
-            if (perDay.size() > 500) perDay.clear();
+            if (perDay.size() > 500) {
+            String _today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            java.util.Iterator<String> _it = perDay.keySet().iterator();
+            while (_it.hasNext()) { if (!_it.next().startsWith(_today)) _it.remove(); }
+        }
             perDay.put(dayKey, cnt == null ? 1 : cnt + 1);
             inFlight.add(who);
             handledPost.put(who, post);
@@ -848,7 +854,7 @@ public class AutoReplyService extends NotificationListenerService {
         for (String s : c.contacts) {
             String ns = norm(s);
             if (ns.length() == 0) continue;
-            if (nt.equals(ns) || nt.contains(ns)) {
+            if (nt.equals(ns)) {
                 inList = true;
                 break;
             }
@@ -937,7 +943,7 @@ public class AutoReplyService extends NotificationListenerService {
 
     private boolean shouldSkipTelegramNotif() {
         try {
-            java.io.File cfg = new java.io.File("/data/data/com.termux/files/home/.termux-dev/telegram_userbot.json");
+            java.io.File cfg = new java.io.File(new File(dir(), "telegram_userbot.json").getAbsolutePath());
             if (!cfg.exists()) return false;
             java.io.FileInputStream fis = new java.io.FileInputStream(cfg);
             byte[] buf = new byte[(int) Math.min(cfg.length(), 16384)];
@@ -948,8 +954,8 @@ public class AutoReplyService extends NotificationListenerService {
             String mode = jo.optString("mode", "notifications").trim().toLowerCase(Locale.ROOT);
             if ("userbot".equals(mode)) return true;
             if ("hybrid".equals(mode)) {
-                java.io.File st = new java.io.File("/data/data/com.termux/files/home/.termux-dev/tg_userbot.status");
-                java.io.File pf = new java.io.File("/data/data/com.termux/files/home/.termux-dev/tg_userbot.pid");
+                java.io.File st = new java.io.File(new File(dir(), "tg_userbot.status").getAbsolutePath());
+                java.io.File pf = new java.io.File(new File(dir(), "tg_userbot.pid").getAbsolutePath());
                 if (st.exists() && pf.exists()) {
                     java.io.FileInputStream sf = new java.io.FileInputStream(st);
                     byte[] sb = new byte[(int) Math.min(st.length(), 512)];
