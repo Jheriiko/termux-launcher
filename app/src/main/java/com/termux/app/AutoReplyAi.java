@@ -76,8 +76,8 @@ final class AutoReplyAi {
                 contents.put(o);
             }
             body.put("contents", contents);
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + key;
-            JSONObject r = new JSONObject(post(url, new String[0][], body.toString()));
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+            JSONObject r = new JSONObject(post(url, new String[][]{{"x-goog-api-key", key}}, body.toString()));
             JSONArray parts = r.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts");
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < parts.length(); i++) sb.append(parts.getJSONObject(i).optString("text"));

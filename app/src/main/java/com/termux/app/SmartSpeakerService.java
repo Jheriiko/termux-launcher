@@ -149,6 +149,21 @@ public class SmartSpeakerService extends Service {
         }
     };
 
+    private static final long WAKE_TIMEOUT_MS = 10 * 60 * 1000L;
+    private static final long WAKE_RENEW_MS = 9 * 60 * 1000L;
+
+    // Renueva el WakeLock mientras el altavoz esté activo; si el servicio muere, caduca solo.
+    private final Runnable wakeRenewRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isRunning) return;
+            try {
+                if (wakeLock != null) wakeLock.acquire(WAKE_TIMEOUT_MS);
+            } catch (Exception ignored) {}
+            handler.postDelayed(this, WAKE_RENEW_MS);
+        }
+    };
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -300,7 +315,10 @@ public class SmartSpeakerService extends Service {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null && (wakeLock == null || !wakeLock.isHeld())) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TermuxLauncher::SmartSpeakerWakeLock");
-                wakeLock.acquire();
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire(WAKE_TIMEOUT_MS);
+                handler.removeCallbacks(wakeRenewRunnable);
+                handler.postDelayed(wakeRenewRunnable, WAKE_RENEW_MS);
             }
         } catch (Exception ignored) {}
 
@@ -317,6 +335,7 @@ public class SmartSpeakerService extends Service {
         getSharedPreferences("ai_voice_prefs", MODE_PRIVATE).edit().putBoolean("smart_speaker_on", false).apply();
         handler.removeCallbacks(listenRunnable);
         handler.removeCallbacks(followUpTimeoutRunnable);
+        handler.removeCallbacks(wakeRenewRunnable);
         stopListeningInternal();
         destroyRecognizer();
         removeFloatingBubble();
@@ -540,18 +559,11 @@ public class SmartSpeakerService extends Service {
     }
 
     private void bringAssistantToFront(String command) {
-        boolean jarvisOnScreen = false;
-        // Jarvis visible y AiActivity viva: la orden le llega por broadcast, no hay que saltar de pantalla.
-        if (jarvisOnScreen && AiActivity.isAlive()) return;
         try {
             Intent i = new Intent(this, AiActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             if (command != null && !command.isEmpty()) {
                 i.putExtra("voice_command", command);
-            }
-            // Jarvis visible pero AiActivity no existe: crearla, ejecutar la orden y volver a Jarvis.
-            if (jarvisOnScreen) {
-                i.putExtra("return_to_jarvis", true);
             }
             startActivity(i);
         } catch (Exception ignored) {}
