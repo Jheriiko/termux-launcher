@@ -1098,11 +1098,7 @@ public class AiActivity extends Activity {
                     startActivity(i);
                 }
             }), lp);
-                    i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                    startActivity(i);
-                    overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
-                }
-            }), lp);
+                    
             topBar.addView(makeAiChip("✦ IA", Color.parseColor("#6B4FD8"), new View.OnClickListener() {
                 @Override public void onClick(View v) {}
             }), lp);
@@ -1312,6 +1308,8 @@ public class AiActivity extends Activity {
     private TextView statusView;
     private Dialog pending;
     private volatile Process current;
+    private volatile Thread activeWorkerThread = null;
+    private volatile HttpURLConnection activeHttpConn = null;
 
     private boolean light;
     private int cBg;
@@ -2701,22 +2699,31 @@ public class AiActivity extends Activity {
     // ------------------------------------------------------------------
 
     private void stopTask() {
-        stopAllSpeechNow();
-        running = false;
-
         stopFlag = true;
-        Process pr = current;
-        if (pr != null) pr.destroy();
+        running = false;
+        QUEUE.clear();
+        stopAllSpeechNow();
+        final Thread wt = activeWorkerThread;
+        if (wt != null) { try { wt.interrupt(); } catch (Exception ignored) {} }
+        final HttpURLConnection hc = activeHttpConn;
+        activeHttpConn = null;
+        if (hc != null) {
+            new Thread(new Runnable() {
+                @Override public void run() { try { hc.disconnect(); } catch (Exception ignored) {} }
+            }).start();
+        }
+        final Process pr = current;
+        current = null;
+        if (pr != null) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 26) pr.destroyForcibly();
+                else pr.destroy();
+            } catch (Exception ignored) {}
+        }
         ui.post(new Runnable() {
-            @Override
-            public void run() {
-                if (pending != null) {
-                    try {
-                        pending.dismiss();
-                    } catch (Exception e) {
-                        // ignorar
-                    }
-                }
+            @Override public void run() {
+                if (pending != null) { try { pending.dismiss(); } catch (Exception ignored) {} }
+                updateButtons();
             }
         });
     }
@@ -2739,11 +2746,13 @@ public class AiActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                activeWorkerThread = Thread.currentThread();
                 try {
                     agent(task, p);
                 } catch (Throwable t) {
                     appendLog("Error: " + t);
                 } finally {
+                    activeWorkerThread = null;
                     running = false;
                     current = null;
                     curImg = null;
@@ -3526,6 +3535,7 @@ public class AiActivity extends Activity {
             OutputStream os = null;
             try {
                 c = (HttpURLConnection) new URL(urlStr).openConnection();
+                activeHttpConn = c;
                 c.setConnectTimeout(20000);
                 c.setReadTimeout(90000);
                 c.setRequestMethod("POST");
@@ -3565,6 +3575,7 @@ public class AiActivity extends Activity {
                 throw new Exception("Error de red: " + shorten(lastErr, 220));
             } finally {
                 if (os != null) try { os.close(); } catch (Exception ignored) {}
+                if (activeHttpConn == c) activeHttpConn = null;
                 if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
             }
         }
