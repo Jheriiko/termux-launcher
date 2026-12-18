@@ -75,6 +75,7 @@ public class AiActivity extends Activity {
     private android.widget.LinearLayout siriHudCard;
     private android.widget.TextView siriHudStatusText;
     private TextView activeTaskCardView;
+    private boolean activeTaskTickerStarted = false;
     private SiriWaveOrbView siriOrbView;
     private String lastDispatchedVoiceCmd = "";
     private long lastDispatchedVoiceTime = 0L;
@@ -1578,30 +1579,66 @@ public class AiActivity extends Activity {
 
     private void refreshActiveTaskCard() {
         if (activeTaskCardView == null) return;
+        if (!activeTaskTickerStarted) {
+            activeTaskTickerStarted = true;
+            final android.os.Handler th = new android.os.Handler(android.os.Looper.getMainLooper());
+            th.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (isFinishing()) return;
+                    try {
+                        if (hasWindowFocus()) updateActiveTaskCardNow();
+                    } catch (Throwable ignore) {}
+                    th.postDelayed(this, 3000L);
+                }
+            }, 3000L);
+        }
+        updateActiveTaskCardNow();
+    }
+
+    private void updateActiveTaskCardNow() {
+        if (activeTaskCardView == null) return;
         try {
+            StringBuilder out = new StringBuilder();
+            File jf = new File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_jobs.txt");
+            if (jf.exists() && jf.length() > 0) {
+                BufferedReader jr = new BufferedReader(new InputStreamReader(new FileInputStream(jf), "UTF-8"));
+                String ln;
+                int jc = 0;
+                while ((ln = jr.readLine()) != null && jc < 3) {
+                    String t = ln.trim();
+                    if (t.length() == 0 || t.startsWith("#")) continue;
+                    if (out.length() > 0) out.append("\n");
+                    out.append("⚡ ").append(t);
+                    jc++;
+                }
+                jr.close();
+            }
             File tf = new File("/data/data/com.termux/files/home/.termux/jarvis_brain/active_task.md");
-            if (!tf.exists() || tf.length() == 0) {
-                activeTaskCardView.setVisibility(View.GONE);
-                return;
+            if (tf.exists() && tf.length() > 0) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(tf), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String ln;
+                int count = 0;
+                boolean hasPending = false;
+                while ((ln = br.readLine()) != null && count < 4) {
+                    String t = ln.trim();
+                    if (t.length() == 0) continue;
+                    if (t.contains("[ ]") || t.contains("[/]")) hasPending = true;
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append(t);
+                    count++;
+                }
+                br.close();
+                if (hasPending && sb.length() > 0) {
+                    if (out.length() > 0) out.append("\n");
+                    out.append(sb.toString());
+                }
             }
-            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(tf), "UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            String ln;
-            int count = 0;
-            boolean hasPending = false;
-            while ((ln = br.readLine()) != null && count < 4) {
-                String t = ln.trim();
-                if (t.length() == 0) continue;
-                if (t.contains("[ ]") || t.contains("[/]")) hasPending = true;
-                if (sb.length() > 0) sb.append("\n");
-                sb.append(t);
-                count++;
-            }
-            br.close();
-            if (sb.length() == 0 || !hasPending) {
+            if (out.length() == 0) {
                 activeTaskCardView.setVisibility(View.GONE);
             } else {
-                activeTaskCardView.setText("Tarea activa:\n" + sb.toString());
+                activeTaskCardView.setText("Tareas en vivo:\n" + out.toString());
                 activeTaskCardView.setVisibility(View.VISIBLE);
             }
         } catch (Exception e) {
