@@ -540,12 +540,18 @@ public class SmartSpeakerService extends Service {
     }
 
     private void bringAssistantToFront(String command) {
-        if (JarvisVoiceActivity.isVisible) return;
+        boolean jarvisOnScreen = JarvisVoiceActivity.isVisible;
+        // Jarvis visible y AiActivity viva: la orden le llega por broadcast, no hay que saltar de pantalla.
+        if (jarvisOnScreen && AiActivity.isAlive()) return;
         try {
             Intent i = new Intent(this, AiActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             if (command != null && !command.isEmpty()) {
                 i.putExtra("voice_command", command);
+            }
+            // Jarvis visible pero AiActivity no existe: crearla, ejecutar la orden y volver a Jarvis.
+            if (jarvisOnScreen) {
+                i.putExtra("return_to_jarvis", true);
             }
             startActivity(i);
         } catch (Exception ignored) {}

@@ -46,6 +46,8 @@ public class JarvisVoiceActivity extends Activity {
     private boolean receiverRegistered = false;
     private TextToSpeech localTts;
     private boolean localTtsReady = false;
+    // Frases en cola: solo se avisa "terminé de hablar" cuando la cola llega a 0 (evita escucharse a sí mismo).
+    private final java.util.concurrent.atomic.AtomicInteger ttsPending = new java.util.concurrent.atomic.AtomicInteger(0);
 
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override
@@ -90,6 +92,7 @@ public class JarvisVoiceActivity extends Activity {
                 }
             } else if (SmartSpeakerService.BROADCAST_STOP_SPEAKING.equals(act)) {
                 try { if (localTts != null) localTts.stop(); } catch (Throwable ignore) {}
+                ttsPending.set(0);
                 notifySpeaker(SmartSpeakerService.ACTION_TTS_DONE);
                 renderState("LISTENING", 0f, "Vuelvo a escucharte…");
             }
@@ -120,16 +123,23 @@ public class JarvisVoiceActivity extends Activity {
                                 notifySpeaker(SmartSpeakerService.ACTION_TTS_START);
                             }
                             @Override public void onDone(String id) {
-                                notifySpeaker(SmartSpeakerService.ACTION_TTS_DONE);
+                                finishOneUtterance();
                             }
                             @Override public void onError(String id) {
-                                notifySpeaker(SmartSpeakerService.ACTION_TTS_DONE);
+                                finishOneUtterance();
                             }
                         });
                     }
                 }
             });
         } catch (Throwable ignore) {}
+    }
+
+    private void finishOneUtterance() {
+        if (ttsPending.decrementAndGet() <= 0) {
+            ttsPending.set(0);
+            notifySpeaker(SmartSpeakerService.ACTION_TTS_DONE);
+        }
     }
 
     private void notifySpeaker(String action) {
@@ -148,11 +158,14 @@ public class JarvisVoiceActivity extends Activity {
             setMicColor("#1D4ED8", "#60A5FA");
             tvStatus.setText("Hablando…");
             tvHint.setText("Respondiendo en voz alta");
+            ttsPending.incrementAndGet();
+            int rc;
             if (Build.VERSION.SDK_INT >= 21) {
-                localTts.speak(clean, TextToSpeech.QUEUE_ADD, null, "jv_" + System.currentTimeMillis());
+                rc = localTts.speak(clean, TextToSpeech.QUEUE_ADD, null, "jv_" + System.currentTimeMillis());
             } else {
-                localTts.speak(clean, TextToSpeech.QUEUE_ADD, null);
+                rc = localTts.speak(clean, TextToSpeech.QUEUE_ADD, null);
             }
+            if (rc != TextToSpeech.SUCCESS) finishOneUtterance();
         }
     }
 
@@ -171,6 +184,8 @@ public class JarvisVoiceActivity extends Activity {
     protected void onResume() {
         super.onResume();
         isVisible = true;
+        // Escucha continua: que la pantalla no se apague mientras Jarvis está en primer plano.
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (!receiverRegistered) {
             IntentFilter f = new IntentFilter();
             f.addAction(SmartSpeakerService.BROADCAST_STATE);
@@ -190,6 +205,7 @@ public class JarvisVoiceActivity extends Activity {
     @Override
     protected void onPause() {
         isVisible = false;
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (receiverRegistered) {
             try {
                 unregisterReceiver(stateReceiver);

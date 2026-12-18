@@ -231,8 +231,23 @@ public class AiActivity extends Activity {
                 }
                 if (launchIntent != null && launchIntent.hasExtra("voice_command")) {
                     String cmd = launchIntent.getStringExtra("voice_command");
+                    boolean backToJarvis = launchIntent.getBooleanExtra("return_to_jarvis", false);
                     launchIntent.removeExtra("voice_command");
+                    launchIntent.removeExtra("return_to_jarvis");
                     executeVoiceCommandInChat(cmd);
+                    if (backToJarvis) {
+                        // La orden ya quedó en marcha aquí; volver a la pantalla de Jarvis.
+                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                            @Override public void run() {
+                                try {
+                                    Intent j = new Intent(AiActivity.this, JarvisVoiceActivity.class);
+                                    j.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                                    startActivity(j);
+                                    overridePendingTransition(0, 0);
+                                } catch (Throwable ignored) {}
+                            }
+                        }, 450);
+                    }
                 }
             }
         }, 350);
@@ -1271,6 +1286,8 @@ public class AiActivity extends Activity {
     private TextView btnSend;
     private TextView btnStop;
     private static volatile AiActivity front;
+    /** true si AiActivity existe (creada y no destruida): recibe los broadcasts de voz y ejecuta las órdenes. */
+    public static boolean isAlive() { return front != null; }
     private TextView statusView;
     private Dialog pending;
     private volatile Process current;
