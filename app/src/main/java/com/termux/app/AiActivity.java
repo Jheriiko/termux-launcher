@@ -1955,6 +1955,58 @@ public class AiActivity extends Activity {
         d.setColor(bg);
         d.setCornerRadii(radii);
         tv.setBackgroundDrawable(d);
+        if (text != null && text.startsWith("[[IMAGE:") && text.indexOf("]]") > 8) {
+            int endIdx = text.indexOf("]]");
+            String imgPath = text.substring(8, endIdx).trim();
+            String caption = text.substring(endIdx + 2).trim();
+            File imgFile = new File(imgPath);
+            if (imgFile.exists()) {
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setBackgroundDrawable(d);
+                box.setPadding(dp(6), dp(6), dp(6), dp(6));
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(imgPath, bounds);
+                int maxW = 600;
+                int sample = 1;
+                while (bounds.outWidth / sample > maxW) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options bopts = new BitmapFactory.Options();
+                bopts.inSampleSize = sample;
+                Bitmap bmp = BitmapFactory.decodeFile(imgPath, bopts);
+                if (bmp != null) {
+                    android.widget.ImageView iv = new android.widget.ImageView(this);
+                    iv.setAdjustViewBounds(true);
+                    iv.setMaxWidth((int) (sw * 0.78f));
+                    iv.setImageBitmap(bmp);
+                    box.addView(iv, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+                if (caption.length() > 0 || (hora != null && kind != 2 && kind != 3)) {
+                    TextView ctv = new TextView(this);
+                    ctv.setMaxWidth((int) (sw * 0.78f));
+                    ctv.setTextColor(fg);
+                    ctv.setTextSize(kind == 2 ? 12f : chatSize());
+                    ctv.setPadding(dp(4), dp(4), dp(4), dp(2));
+                    android.text.SpannableStringBuilder csb = new android.text.SpannableStringBuilder(caption);
+                    if (hora != null && kind != 2 && kind != 3) {
+                        int a = caption.length() > 0 ? csb.length() + 1 : 0;
+                        if (caption.length() > 0) csb.append("\\n");
+                        csb.append(hora);
+                        csb.setSpan(new android.text.style.RelativeSizeSpan(0.72f), a, csb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        csb.setSpan(new android.text.style.ForegroundColorSpan(Color.parseColor(light ? "#667781" : "#8696A0")), a, csb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        csb.setSpan(new android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_OPPOSITE), a, csb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    ctv.setText(csb);
+                    box.addView(ctv, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+                chatBox.addView(box, lp);
+                return;
+            }
+        }
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(text);
         if (hora != null && kind != 2 && kind != 3) {
             int a = sb.length() + 1;
@@ -2570,7 +2622,8 @@ public class AiActivity extends Activity {
                 "Enviar captura del escritorio: " + ("1".equals(p.getProperty("captura", "0").trim()) ? "sí" : "no"),
                 "Conceder permisos del teléfono",
                 "Permiso para cambiar el brillo",
-                "Borrar la conversación"
+                "Borrar la conversación",
+                "Imagen IA: " + imgProvider(p) + " (" + imgModel(p) + ")"
         };
         builder().setTitle("Ajustes de la IA")
                 .setItems(opts, new DialogInterface.OnClickListener() {
@@ -2581,6 +2634,226 @@ public class AiActivity extends Activity {
                 })
                 .setPositiveButton("Cerrar", null)
                 .show();
+    }
+
+    private String imgProvider(Properties p) {
+        String v = p.getProperty("img_proveedor", "cloudflare").trim();
+        return v.length() == 0 ? "cloudflare" : v;
+    }
+
+    private String imgModel(Properties p) {
+        String v = p.getProperty("img_modelo", "@cf/black-forest-labs/flux-1-schnell").trim();
+        return v.length() == 0 ? "@cf/black-forest-labs/flux-1-schnell" : v;
+    }
+
+    private int imgSteps(Properties p) {
+        int n = 4;
+        try {
+            n = Integer.parseInt(p.getProperty("img_pasos", "4").trim());
+        } catch (Exception ignored) {
+            n = 4;
+        }
+        if (n < 1) n = 1;
+        if (n > 8) n = 8;
+        return n;
+    }
+
+    private String imgConfFallback(Properties p, String iaKey, String cfKey) {
+        String v = p.getProperty(iaKey, "").trim();
+        if (v.length() > 0) return v;
+        try {
+            File f = new File(devDir(), "cf_ai.conf");
+            if (!f.exists()) return "";
+            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            try {
+                String line;
+                String prefix = cfKey + "=";
+                while ((line = br.readLine()) != null) {
+                    String t = line.trim();
+                    if (t.startsWith("#") || !t.startsWith(prefix)) continue;
+                    String val = t.substring(prefix.length()).trim();
+                    if (val.length() >= 2 && ((val.startsWith("\"") && val.endsWith("\"")) || (val.startsWith("'") && val.endsWith("'")))) {
+                        val = val.substring(1, val.length() - 1).trim();
+                    }
+                    if (val.length() > 0) return val;
+                }
+            } finally {
+                br.close();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    private void showImageSettings() {
+        final Properties p = conf();
+        String prov = imgProvider(p);
+        String acc = imgConfFallback(p, "img_account_id", "CF_ACCOUNT_ID");
+        String tok = imgConfFallback(p, "img_clave", "CF_API_TOKEN");
+        String mod = imgModel(p);
+        int steps = imgSteps(p);
+        final String[] opts = new String[]{
+                "Proveedor de imagen: " + prov,
+                "Account ID: " + (acc.length() == 0 ? "(vacío)" : acc),
+                "API Token: " + (tok.length() == 0 ? "(vacío)" : "guardado"),
+                "Modelo: " + mod,
+                "Pasos 1-8: " + steps,
+                "Probar imagen ahora"
+        };
+        builder().setTitle("Imagen IA (Cloudflare)")
+                .setItems(opts, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            pick("Proveedor de imagen", new String[]{"cloudflare", "ninguno"}, "img_proveedor");
+                        } else if (which == 1) {
+                            promptText("Cloudflare Account ID", imgConfFallback(conf(), "img_account_id", "CF_ACCOUNT_ID"), false, new TextCb() {
+                                @Override
+                                public void done(String s) {
+                                    confSet("img_account_id", s);
+                                    refreshStatus();
+                                }
+                            });
+                        } else if (which == 2) {
+                            promptText("Cloudflare API Token", "", true, new TextCb() {
+                                @Override
+                                public void done(String s) {
+                                    confSet("img_clave", s);
+                                    refreshStatus();
+                                }
+                            });
+                        } else if (which == 3) {
+                            promptText("Modelo Cloudflare Workers AI", imgModel(conf()), false, new TextCb() {
+                                @Override
+                                public void done(String s) {
+                                    confSet("img_modelo", s);
+                                    refreshStatus();
+                                }
+                            });
+                        } else if (which == 4) {
+                            promptText("Pasos (1-8)", String.valueOf(imgSteps(conf())), false, new TextCb() {
+                                @Override
+                                public void done(String s) {
+                                    int n = 4;
+                                    try {
+                                        n = Integer.parseInt(s.trim());
+                                    } catch (Exception ignored) {
+                                        n = 4;
+                                    }
+                                    if (n < 1) n = 1;
+                                    if (n > 8) n = 8;
+                                    confSet("img_pasos", String.valueOf(n));
+                                    refreshStatus();
+                                }
+                            });
+                        } else if (which == 5) {
+                            toast("Generando imagen de prueba...");
+                            new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
+                                        final String path = generateCloudflareImage("a cozy coffee shop at sunset, cinematic lighting, photorealistic");
+                                        runOnUiThread(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                synchronized (MSGS) {
+                                                    MSGS.add(new String[]{"Asistente: [[IMAGE:" + path + "]]",
+                                                            new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date())});
+                                                    while (MSGS.size() > 300) MSGS.remove(0);
+                                                }
+                                                renderChat();
+                                                scrollDown();
+                                            }
+                                        });
+                                    } catch (final Throwable t) {
+                                        final String err = t.getMessage() != null ? t.getMessage() : String.valueOf(t);
+                                        runOnUiThread(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                appendLog("Error generando imagen: " + err);
+                                            }
+                                        });
+                                    }
+                                }
+                            }).start();
+                        }
+                    }
+                })
+                .setPositiveButton("Cerrar", null)
+                .show();
+    }
+
+    private String generateCloudflareImage(String prompt) throws Exception {
+        Properties p = conf();
+        String prov = imgProvider(p);
+        if ("ninguno".equalsIgnoreCase(prov)) {
+            throw new Exception("Proveedor de imagen desactivado (ninguno).");
+        }
+        String accountId = imgConfFallback(p, "img_account_id", "CF_ACCOUNT_ID");
+        if (accountId.length() == 0) {
+            throw new Exception("Falta Cloudflare Account ID (Ajustes > Imagen IA).");
+        }
+        String token = imgConfFallback(p, "img_clave", "CF_API_TOKEN");
+        if (token.length() == 0) {
+            throw new Exception("Falta Cloudflare API Token (Ajustes > Imagen IA).");
+        }
+        String model = imgModel(p);
+        int steps = imgSteps(p);
+        String endpoint = "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/ai/run/" + model;
+        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(90000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        conn.setRequestProperty("Content-Type", "application/json");
+        JSONObject body = new JSONObject();
+        body.put("prompt", prompt);
+        body.put("steps", steps);
+        byte[] reqBytes = body.toString().getBytes("UTF-8");
+        OutputStream os = conn.getOutputStream();
+        os.write(reqBytes);
+        os.flush();
+        os.close();
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        if (is != null) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+            is.close();
+        }
+        byte[] respBytes = bos.toByteArray();
+        String ctype = conn.getContentType();
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code + ": " + new String(respBytes, "UTF-8"));
+        }
+        byte[] imgBytes = respBytes;
+        String trimmed = respBytes.length > 0 ? new String(respBytes, 0, Math.min(respBytes.length, 64), "UTF-8").trim() : "";
+        if ((ctype != null && ctype.toLowerCase(Locale.US).contains("json")) || trimmed.startsWith("{")) {
+            JSONObject json = new JSONObject(new String(respBytes, "UTF-8"));
+            if (!json.optBoolean("success", true)) {
+                throw new Exception("Cloudflare error: " + json.optString("errors", "unknown"));
+            }
+            JSONObject res = json.optJSONObject("result");
+            if (res == null || !res.has("image")) {
+                throw new Exception("Respuesta JSON sin result.image");
+            }
+            imgBytes = Base64.decode(res.getString("image"), Base64.DEFAULT);
+        }
+        File dir = new File("/storage/emulated/0/Pictures/Screenshots");
+        if (!dir.exists()) dir.mkdirs();
+        String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        File out = new File(dir, "cf-ai-" + ts + ".jpg");
+        FileOutputStream fos = new FileOutputStream(out);
+        try {
+            fos.write(imgBytes);
+            fos.flush();
+        } finally {
+            fos.close();
+        }
+        return out.getAbsolutePath();
     }
 
     private void pick(String title, final String[] values, final String key) {
@@ -2654,6 +2927,8 @@ public class AiActivity extends Activity {
             HIST.clear();
             chatBox.removeAllViews();
             appendLog("Conversación borrada.");
+        } else if (which == 11) {
+            showImageSettings();
         }
     }
 
@@ -2729,6 +3004,50 @@ public class AiActivity extends Activity {
     }
 
     private void startTask(final String task) {
+        if (task != null) {
+            String trimmed = task.trim();
+            String lower = trimmed.toLowerCase(Locale.US);
+            if (lower.startsWith("/img ") || lower.startsWith("/imagen ")) {
+                final String imgPrompt = lower.startsWith("/img ")
+                        ? trimmed.substring(5).trim()
+                        : trimmed.substring(8).trim();
+                if (imgPrompt.length() == 0) {
+                    appendLog("Escribe un prompt después de /img o /imagen.");
+                    return;
+                }
+                appendLog("Tú: " + trimmed);
+                appendLog("Generando imagen con Cloudflare Workers AI...");
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            final String path = generateCloudflareImage(imgPrompt);
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    synchronized (MSGS) {
+                                        MSGS.add(new String[]{"Asistente: [[IMAGE:" + path + "]]",
+                                                new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date())});
+                                        while (MSGS.size() > 300) MSGS.remove(0);
+                                    }
+                                    renderChat();
+                                    scrollDown();
+                                }
+                            });
+                        } catch (final Throwable t) {
+                            final String err = t.getMessage() != null ? t.getMessage() : String.valueOf(t);
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    appendLog("Error generando imagen: " + err);
+                                }
+                            });
+                        }
+                    }
+                }).start();
+                return;
+            }
+        }
         if (running) {
             QUEUE.add(task);
             appendLog(limpio ? "Tú: " + task + " (en cola: te respondo al terminar el paso actual)"
