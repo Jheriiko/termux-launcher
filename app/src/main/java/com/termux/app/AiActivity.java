@@ -1696,7 +1696,7 @@ public class AiActivity extends Activity {
                 
                 // Últimas 4 líneas del registro en vivo
                 String activeLogPath = "/data/data/com.termux/files/home/.termux/jarvis_brain/live_log.txt";
-                java.util.regex.Matcher lm = java.util.regex.Pattern.compile("(/sdcard/Download/[^\s]+-log\.txt)").matcher(out.toString());
+                java.util.regex.Matcher lm = java.util.regex.Pattern.compile("(/sdcard/(?:Pictures/Screenshots|Download)/[^\\s]+-log\\.txt)").matcher(out.toString());
                 if (lm.find()) activeLogPath = lm.group(1);
                 String tail4 = readTailLines(activeLogPath, 4);
                 if (tail4.length() > 0) {
