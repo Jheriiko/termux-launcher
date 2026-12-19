@@ -2011,9 +2011,9 @@ public class AiActivity extends Activity {
             }
         }
         if (text != null && text.startsWith("[[AUDIO:") && text.indexOf("]]") > 8) {
-            final String mediaPath = text.substring(8, text.indexOf("]]")).trim();
+            final String mediaPath = text.substring(8, text.indexOf("]]")).trim(); final String caption = text.substring(text.indexOf("]]") + 2).trim(); final boolean isUrl = mediaPath.startsWith("http://") || mediaPath.startsWith("https://");
             File mediaFile = new File(mediaPath);
-            if (mediaFile.exists()) {
+            if (isUrl || mediaFile.exists()) {
                 LinearLayout box = new LinearLayout(this);
                 box.setOrientation(LinearLayout.VERTICAL);
                 box.setBackgroundDrawable(d);
@@ -2023,7 +2023,7 @@ public class AiActivity extends Activity {
                 titleTv.setMaxWidth((int) (sw * 0.78f));
                 titleTv.setTextColor(fg);
                 titleTv.setTextSize(chatSize());
-                titleTv.setText("🎵 " + mediaFile.getName());
+                titleTv.setText("🎵 " + (isUrl ? (caption.length() > 0 ? caption : "Audio en streaming") : mediaFile.getName()));
                 box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -2056,14 +2056,14 @@ public class AiActivity extends Activity {
                                 activeAudioPath = null;
                             }
                             final android.media.MediaPlayer mp = new android.media.MediaPlayer();
-                            mp.setDataSource(mediaPath);
+                            activeAudioPlayer = mp; activeAudioPath = mediaPath; activeAudioPlayer.setDataSource(mediaPath);
                             mp.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
                                 @Override
                                 public void onCompletion(android.media.MediaPlayer m) {
                                     btnPlay.setText("▶ Reproducir");
                                 }
                             });
-                            mp.prepare();
+                            if (isUrl) { activeAudioPlayer.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() { @Override public void onPrepared(android.media.MediaPlayer m) { try { m.start(); btnPlay.setText("⏸ Pausar"); } catch (Exception ignored) { btnPlay.setText("▶ Reproducir"); } } }); btnPlay.setText("⏳ Cargando..."); activeAudioPlayer.prepareAsync(); return; } mp.prepare();
                             mp.start();
                             activeAudioPlayer = mp;
                             activeAudioPath = mediaPath;
@@ -2103,9 +2103,9 @@ public class AiActivity extends Activity {
             }
         }
         if (text != null && text.startsWith("[[VIDEO:") && text.indexOf("]]") > 8) {
-            final String mediaPath = text.substring(8, text.indexOf("]]")).trim();
+            final String mediaPath = text.substring(8, text.indexOf("]]")).trim(); final String caption = text.substring(text.indexOf("]]") + 2).trim(); final boolean isUrl = mediaPath.startsWith("http://") || mediaPath.startsWith("https://");
             File mediaFile = new File(mediaPath);
-            if (mediaFile.exists()) {
+            if (isUrl || mediaFile.exists()) {
                 LinearLayout box = new LinearLayout(this);
                 box.setOrientation(LinearLayout.VERTICAL);
                 box.setBackgroundDrawable(d);
@@ -2115,10 +2115,10 @@ public class AiActivity extends Activity {
                 titleTv.setMaxWidth((int) (sw * 0.78f));
                 titleTv.setTextColor(fg);
                 titleTv.setTextSize(chatSize());
-                titleTv.setText("🎬 " + mediaFile.getName());
+                titleTv.setText("🎬 " + (isUrl ? (caption.length() > 0 ? caption : "Video en streaming") : mediaFile.getName()));
                 box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 final android.widget.VideoView vv = new android.widget.VideoView(this);
-                vv.setVideoPath(mediaPath);
+                if (isUrl) { vv.setVideoURI(android.net.Uri.parse(mediaPath)); } else { vv.setVideoPath(mediaPath); }
                 LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams((int) (sw * 0.76f), dp(220));
                 vlp.topMargin = dp(4);
                 box.addView(vv, vlp);
@@ -2152,7 +2152,7 @@ public class AiActivity extends Activity {
                 btnStop.setOnClickListener(new android.view.View.OnClickListener() {
                     @Override
                     public void onClick(android.view.View v) {
-                        try { vv.stopPlayback(); vv.setVideoPath(mediaPath); } catch (Exception ignored) {}
+                        try { vv.stopPlayback(); if (isUrl) { vv.setVideoURI(android.net.Uri.parse(mediaPath)); } else { vv.setVideoPath(mediaPath); } } catch (Exception ignored) {}
                     }
                 });
                 row.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -3195,7 +3195,7 @@ public class AiActivity extends Activity {
         return null;
     }
         private String findLocalMedia(String query, boolean isVideo) { String[] dirs = { "/storage/emulated/0/Music", "/storage/emulated/0/Download", "/storage/emulated/0/Movies", "/storage/emulated/0/DCIM/Camera", "/storage/emulated/0/Pictures/Screenshots" }; String[] exts = isVideo ? new String[]{ ".mp4", ".mkv", ".3gp", ".webm" } : new String[]{ ".mp3", ".m4a", ".opus", ".ogg", ".wav", ".flac", ".webm" }; String q = (query == null ? "" : query).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}\\s]", " "); String[] stop = { "aqui", "aquí", "dentro", "del", "chat", "la", "el", "un", "una", "musica", "música", "cancion", "canción", "video", "vídeo", "pista", "audio", "tema", "rolita", "reproduce", "reproducir", "reprodúce", "reproducelo", "reprodúcelo", "pon", "poner", "toca", "de", "en" }; List<String> keywords = new ArrayList<String>(); for (String tok : q.trim().split("\\s+")) { if (tok.length() < 2) continue; boolean isStop = false; for (String s : stop) { if (s.equals(tok)) { isStop = true; break; } } if (!isStop) keywords.add(tok); } File best = null; int bestScore = -1; long bestMod = -1L; for (String dp : dirs) { File d = new File(dp); if (!d.exists() || !d.isDirectory()) continue; File[] level1 = d.listFiles(); if (level1 == null) continue; List<File> cands = new ArrayList<File>(); for (File f : level1) { if (f.isFile()) { cands.add(f); } else if (f.isDirectory()) { File[] level2 = f.listFiles(); if (level2 != null) { for (File sf : level2) { if (sf.isFile()) cands.add(sf); } } } } for (File f : cands) { String name = f.getName().toLowerCase(Locale.ROOT); boolean okExt = false; for (String ex : exts) { if (name.endsWith(ex)) { okExt = true; break; } } if (!okExt) continue; long mod = f.lastModified(); if (keywords.isEmpty()) { if (mod > bestMod) { best = f; bestMod = mod; } } else { int score = 0; for (String kw : keywords) { if (name.contains(kw)) score++; } if (score > 0 && (score > bestScore || (score == bestScore && mod > bestMod))) { best = f; bestScore = score; bestMod = mod; } } } } return best != null ? best.getAbsolutePath() : null; }
-        private String[] extractMediaCommand(String task) { if (task == null) return null; String t = task.trim(); if (t.length() == 0) return null; String low = t.toLowerCase(Locale.ROOT); if (low.startsWith("/audio ") && t.length() > 7) return new String[]{ "audio", t.substring(7).trim() }; if (low.startsWith("/video ") && t.length() > 7) return new String[]{ "video", t.substring(7).trim() }; boolean hasPlay = low.contains("reproduce") || low.contains("reproducir") || low.contains("reprodúce") || low.startsWith("pon ") || low.contains(" pon ") || low.startsWith("poner ") || low.contains(" poner ") || low.startsWith("toca ") || low.contains(" toca "); if (hasPlay) { if (low.contains("video") || low.contains("vídeo")) return new String[]{ "video", t }; if (low.contains("musica") || low.contains("música") || low.contains("cancion") || low.contains("canción") || low.contains("audio") || low.contains("pista") || low.contains("tema") || low.contains("rolita") || low.contains("reprodúcelo") || low.contains("reproducelo")) return new String[]{ "audio", t }; } return null; }
+        private String[] extractMediaCommand(String task) { if (task == null) return null; String t = task.trim(); if (t.length() == 0) return null; String low = t.toLowerCase(Locale.ROOT); if (low.startsWith("/audio ") && t.length() > 7) return new String[]{ "audio", t.substring(7).trim() }; if (low.startsWith("/video ") && t.length() > 7) return new String[]{ "video", t.substring(7).trim() }; boolean hasPlay = low.contains("reproduce") || low.contains("reproducir") || low.contains("reprodúce") || low.startsWith("pon ") || low.contains(" pon ") || low.startsWith("poner ") || low.contains(" poner ") || low.startsWith("toca ") || low.contains(" toca "); if (hasPlay) { if (low.contains("video") || low.contains("vídeo")) return new String[]{ "video", t }; if (low.contains("musica") || low.contains("música") || low.contains("cancion") || low.contains("canción") || low.contains("audio") || low.contains("pista") || low.contains("tema") || low.contains("rolita") || low.contains("reprodúcelo") || low.contains("reproducelo")) return new String[]{ "audio", t }; } return null; } private String extractMovieQuery(String task) { if (task == null) return null; String t = task.trim(); if (t.length() == 0) return null; String low = t.toLowerCase(Locale.ROOT); String[] prefixes = { "/pelicula ", "/película ", "/movie ", "busca la pelicula ", "busca la película ", "buscar pelicula ", "buscar película ", "reproduce la pelicula ", "reproduce la película ", "pon la pelicula ", "pon la película ", "ponme la pelicula ", "ponme la película " }; for (int i = 0; i < prefixes.length; i++) { if (low.startsWith(prefixes[i])) { String rest = t.substring(prefixes[i].length()).trim(); return rest.length() > 0 ? rest : null; } } return null; } private void searchAndStreamFullMovie(final String query) { new Thread(new Runnable() { @Override public void run() { String home = "/data/data/com.termux/files/home"; String prefix = "/data/data/com.termux/files/usr"; String ytdlp = prefix + "/bin/yt-dlp"; try { ProcessBuilder pb = new ProcessBuilder(ytdlp, "--flat-playlist", "--dump-json", "ytsearch15:" + query + " pelicula completa"); pb.directory(new File(home)); Map<String, String> env = pb.environment(); env.put("HOME", home); env.put("PREFIX", prefix); env.put("TMPDIR", prefix + "/tmp"); env.put("LANG", "en_US.UTF-8"); String curPath = env.get("PATH"); env.put("PATH", prefix + "/bin:" + prefix + "/bin/applets" + (curPath != null ? ":" + curPath : "")); pb.redirectErrorStream(true); Process proc = pb.start(); BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), "UTF-8")); String[] bad = { "trailer", "tráiler", "teaser", "resumen", "explicada", "clip", "escena", "parte 1", "parte 2", "part 1", "part 2", "short", "review", "reaccion", "reacción", "soundtrack", "ost" }; String bestUrl = null; String bestTitle = null; double bestDur = 0; StringBuilder errBuf = new StringBuilder(); String line; while ((line = br.readLine()) != null) { String tr = line.trim(); if (tr.startsWith("{")) { try { JSONObject jo = new JSONObject(tr); double dur = jo.optDouble("duration", 0); if (dur < 2700) continue; String title = jo.optString("title", "").trim(); String tLow = title.toLowerCase(Locale.ROOT); boolean skip = false; for (int i = 0; i < bad.length; i++) { if (tLow.contains(bad[i])) { skip = true; break; } } if (skip) continue; String url = jo.optString("webpage_url", "").trim(); if (url.length() == 0) url = jo.optString("url", "").trim(); if (url.length() == 0) { String id = jo.optString("id", "").trim(); if (id.length() > 0) url = "https://www.youtube.com/watch?v=" + id; } else if (!url.startsWith("http://") && !url.startsWith("https://")) { url = "https://www.youtube.com/watch?v=" + url; } if (url.length() > 0 && bestUrl == null) { bestUrl = url; bestTitle = title.length() > 0 ? title : query; bestDur = dur; } } catch (Exception ignored) {} } else if (tr.length() > 0 && errBuf.length() < 300) { if (errBuf.length() > 0) errBuf.append(" "); errBuf.append(tr); } } br.close(); int exitCode = proc.waitFor(); if (bestUrl == null) { if (exitCode != 0 && errBuf.length() > 0) { final String msg = errBuf.toString(); runOnUiThread(new Runnable() { @Override public void run() { appendLog("Error al buscar con yt-dlp: " + msg + " (verifica que yt-dlp esté instalado en Termux: pkg install yt-dlp)"); } }); } else { runOnUiThread(new Runnable() { @Override public void run() { appendLog("No encontré una película completa (>=45 min, sin tráiler/clips) para: " + query); } }); } return; } ProcessBuilder pb2 = new ProcessBuilder(ytdlp, "-f", "best[ext=mp4][height<=720]/best[height<=720]/best", "-g", bestUrl); pb2.directory(new File(home)); Map<String, String> env2 = pb2.environment(); env2.put("HOME", home); env2.put("PREFIX", prefix); env2.put("TMPDIR", prefix + "/tmp"); env2.put("LANG", "en_US.UTF-8"); String curPath2 = env2.get("PATH"); env2.put("PATH", prefix + "/bin:" + prefix + "/bin/applets" + (curPath2 != null ? ":" + curPath2 : "")); pb2.redirectErrorStream(true); Process proc2 = pb2.start(); BufferedReader br2 = new BufferedReader(new InputStreamReader(proc2.getInputStream(), "UTF-8")); String streamUrl = null; StringBuilder errBuf2 = new StringBuilder(); String line2; while ((line2 = br2.readLine()) != null) { String tr2 = line2.trim(); if (streamUrl == null && (tr2.startsWith("http://") || tr2.startsWith("https://"))) { streamUrl = tr2; } else if (tr2.length() > 0 && errBuf2.length() < 300) { if (errBuf2.length() > 0) errBuf2.append(" "); errBuf2.append(tr2); } } br2.close(); proc2.waitFor(); if (streamUrl != null && streamUrl.length() > 0) { int totalMin = (int) (bestDur / 60.0); int hrs = totalMin / 60; int mins = totalMin % 60; final String duracionFmt = hrs > 0 ? (hrs + "h " + mins + "m") : (mins + "m"); final String fStreamUrl = streamUrl; final String fTitle = bestTitle; runOnUiThread(new Runnable() { @Override public void run() { synchronized (MSGS) { MSGS.add(new String[]{"Asistente: [[VIDEO:" + fStreamUrl + "]]" + fTitle + " (" + duracionFmt + ")", new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date())}); while (MSGS.size() > 300) MSGS.remove(0); } renderChat(); scrollDown(); } }); } else { final String msg2 = errBuf2.length() > 0 ? errBuf2.toString() : "No se pudo obtener el enlace de streaming"; runOnUiThread(new Runnable() { @Override public void run() { appendLog("Error al buscar con yt-dlp: " + msg2 + " (verifica que yt-dlp esté instalado en Termux: pkg install yt-dlp)"); } }); } } catch (final Throwable t) { final String msg = t.getMessage() != null ? t.getMessage() : String.valueOf(t); runOnUiThread(new Runnable() { @Override public void run() { appendLog("Error al buscar con yt-dlp: " + msg + " (verifica que yt-dlp esté instalado en Termux: pkg install yt-dlp)"); } }); } } }).start(); }
     
     private void startTask(final String task) {
         if (task != null) {
@@ -3233,7 +3233,7 @@ public class AiActivity extends Activity {
                     }
                 }).start();
                 return;
-            } final String[] mediaCmd = extractMediaCommand(task); if (mediaCmd != null) { boolean isVid = "video".equals(mediaCmd[0]); String path = findLocalMedia(mediaCmd[1], isVid); appendLog("Tú: " + trimmed); if (path != null) { synchronized (MSGS) { MSGS.add(new String[]{"Asistente: [[" + (isVid ? "VIDEO:" : "AUDIO:") + path + "]]", new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date())}); while (MSGS.size() > 300) MSGS.remove(0); } renderChat(); scrollDown(); } else { appendLog("No encontré archivos de " + (isVid ? "video" : "audio") + " en Music/Download/Movies."); } return; }
+            } final String[] mediaCmd = extractMediaCommand(task); if (mediaCmd != null) { boolean isVid = "video".equals(mediaCmd[0]); String path = findLocalMedia(mediaCmd[1], isVid); appendLog("Tú: " + trimmed); if (path != null) { synchronized (MSGS) { MSGS.add(new String[]{"Asistente: [[" + (isVid ? "VIDEO:" : "AUDIO:") + path + "]]", new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date())}); while (MSGS.size() > 300) MSGS.remove(0); } renderChat(); scrollDown(); } else { appendLog("No encontré archivos de " + (isVid ? "video" : "audio") + " en Music/Download/Movies."); } return; } final String movieQ = extractMovieQuery(task); if (movieQ != null) { appendLog("Tú: " + trimmed); appendLog("Buscando película completa (>=45 min, sin tráilers)..."); searchAndStreamFullMovie(movieQ); return; }
         }
         if (running) {
             QUEUE.add(task);
