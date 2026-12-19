@@ -67,6 +67,8 @@ import java.util.regex.Pattern;
 public class AiActivity extends Activity {
     private android.speech.tts.TextToSpeech arTts;
     private android.media.MediaPlayer activeHotPlayer = null;
+    private android.media.MediaPlayer activeAudioPlayer = null;
+    private String activeAudioPath = null;
     private volatile boolean isJarvisSpeaking = false;
     private volatile long lastSpeechEndMs = 0L;
     private boolean arTtsReady = false;
@@ -1391,6 +1393,7 @@ public class AiActivity extends Activity {
         if (front == this) front = null;
         // La tarea sigue en segundo plano al cerrar el chat; solo se corta si esperaba una confirmacion en pantalla.
         if (isFinishing() && waitingConfirm) stopFlag = true;
+        try { if (activeAudioPlayer != null) { activeAudioPlayer.stop(); activeAudioPlayer.release(); activeAudioPlayer = null; } } catch (Exception ignored) {}
         chatStopVoice();
     }
 
@@ -2007,6 +2010,167 @@ public class AiActivity extends Activity {
                 return;
             }
         }
+        if (text != null && text.startsWith("[[AUDIO:") && text.indexOf("]]") > 8) {
+            final String mediaPath = text.substring(8, text.indexOf("]]")).trim();
+            File mediaFile = new File(mediaPath);
+            if (mediaFile.exists()) {
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setBackgroundDrawable(d);
+                box.setGravity(lp.gravity);
+                box.setPadding(dp(8), dp(6), dp(8), dp(6));
+                TextView titleTv = new TextView(this);
+                titleTv.setMaxWidth((int) (sw * 0.78f));
+                titleTv.setTextColor(fg);
+                titleTv.setTextSize(chatSize());
+                titleTv.setText("🎵 " + mediaFile.getName());
+                box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, dp(4), 0, 0);
+                final android.widget.Button btnPlay = new android.widget.Button(this);
+                btnPlay.setAllCaps(false);
+                btnPlay.setTextSize(12f);
+                btnPlay.setText((mediaPath.equals(activeAudioPath) && activeAudioPlayer != null && activeAudioPlayer.isPlaying()) ? "⏸ Pausar" : "▶ Reproducir");
+                final android.widget.Button btnStop = new android.widget.Button(this);
+                btnStop.setAllCaps(false);
+                btnStop.setTextSize(12f);
+                btnStop.setText("⏹ Detener");
+                btnPlay.setOnClickListener(new android.view.View.OnClickListener() {
+                    @Override
+                    public void onClick(android.view.View v) {
+                        try {
+                            if (mediaPath.equals(activeAudioPath) && activeAudioPlayer != null) {
+                                if (activeAudioPlayer.isPlaying()) {
+                                    activeAudioPlayer.pause();
+                                    btnPlay.setText("▶ Reproducir");
+                                } else {
+                                    activeAudioPlayer.start();
+                                    btnPlay.setText("⏸ Pausar");
+                                }
+                                return;
+                            }
+                            if (activeAudioPlayer != null) {
+                                try { activeAudioPlayer.stop(); activeAudioPlayer.release(); } catch (Exception ignored) {}
+                                activeAudioPlayer = null;
+                                activeAudioPath = null;
+                            }
+                            final android.media.MediaPlayer mp = new android.media.MediaPlayer();
+                            mp.setDataSource(mediaPath);
+                            mp.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
+                                @Override
+                                public void onCompletion(android.media.MediaPlayer m) {
+                                    btnPlay.setText("▶ Reproducir");
+                                }
+                            });
+                            mp.prepare();
+                            mp.start();
+                            activeAudioPlayer = mp;
+                            activeAudioPath = mediaPath;
+                            btnPlay.setText("⏸ Pausar");
+                        } catch (Exception e) {
+                            btnPlay.setText("▶ Reproducir");
+                        }
+                    }
+                });
+                btnStop.setOnClickListener(new android.view.View.OnClickListener() {
+                    @Override
+                    public void onClick(android.view.View v) {
+                        try {
+                            if (activeAudioPlayer != null) {
+                                activeAudioPlayer.stop();
+                                activeAudioPlayer.release();
+                                activeAudioPlayer = null;
+                                activeAudioPath = null;
+                            }
+                        } catch (Exception ignored) {}
+                        btnPlay.setText("▶ Reproducir");
+                    }
+                });
+                row.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(btnStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                if (hora != null && kind != 2 && kind != 3) {
+                    TextView htv = new TextView(this);
+                    htv.setTextColor(Color.parseColor(light ? "#667781" : "#8696A0"));
+                    htv.setTextSize(10f);
+                    htv.setGravity(Gravity.END);
+                    htv.setText(hora);
+                    box.addView(htv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+                chatBox.addView(box, lp);
+                return;
+            }
+        }
+        if (text != null && text.startsWith("[[VIDEO:") && text.indexOf("]]") > 8) {
+            final String mediaPath = text.substring(8, text.indexOf("]]")).trim();
+            File mediaFile = new File(mediaPath);
+            if (mediaFile.exists()) {
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setBackgroundDrawable(d);
+                box.setGravity(lp.gravity);
+                box.setPadding(dp(8), dp(6), dp(8), dp(6));
+                TextView titleTv = new TextView(this);
+                titleTv.setMaxWidth((int) (sw * 0.78f));
+                titleTv.setTextColor(fg);
+                titleTv.setTextSize(chatSize());
+                titleTv.setText("🎬 " + mediaFile.getName());
+                box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                final android.widget.VideoView vv = new android.widget.VideoView(this);
+                vv.setVideoPath(mediaPath);
+                LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams((int) (sw * 0.76f), dp(220));
+                vlp.topMargin = dp(4);
+                box.addView(vv, vlp);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, dp(4), 0, 0);
+                final android.widget.Button btnPlay = new android.widget.Button(this);
+                btnPlay.setAllCaps(false);
+                btnPlay.setTextSize(12f);
+                btnPlay.setText("▶ Reproducir");
+                final android.widget.Button btnPause = new android.widget.Button(this);
+                btnPause.setAllCaps(false);
+                btnPause.setTextSize(12f);
+                btnPause.setText("⏸ Pausar");
+                final android.widget.Button btnStop = new android.widget.Button(this);
+                btnStop.setAllCaps(false);
+                btnStop.setTextSize(12f);
+                btnStop.setText("⏹ Detener");
+                btnPlay.setOnClickListener(new android.view.View.OnClickListener() {
+                    @Override
+                    public void onClick(android.view.View v) {
+                        try { vv.start(); } catch (Exception ignored) {}
+                    }
+                });
+                btnPause.setOnClickListener(new android.view.View.OnClickListener() {
+                    @Override
+                    public void onClick(android.view.View v) {
+                        try { if (vv.canPause()) vv.pause(); } catch (Exception ignored) {}
+                    }
+                });
+                btnStop.setOnClickListener(new android.view.View.OnClickListener() {
+                    @Override
+                    public void onClick(android.view.View v) {
+                        try { vv.stopPlayback(); vv.setVideoPath(mediaPath); } catch (Exception ignored) {}
+                    }
+                });
+                row.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(btnPause, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.addView(btnStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                if (hora != null && kind != 2 && kind != 3) {
+                    TextView htv = new TextView(this);
+                    htv.setTextColor(Color.parseColor(light ? "#667781" : "#8696A0"));
+                    htv.setTextSize(10f);
+                    htv.setGravity(Gravity.END);
+                    htv.setText(hora);
+                    box.addView(htv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+                chatBox.addView(box, lp);
+                return;
+            }
+        }
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(text);
         if (hora != null && kind != 2 && kind != 3) {
             int a = sb.length() + 1;
@@ -2052,7 +2216,8 @@ public class AiActivity extends Activity {
                 + "cuéntale el resultado con palabras simples (por ejemplo: listo, el servidor ya quedó funcionando). "
                 + "Si algo falla, explica el problema con palabras simples y qué harás. "
                 + "No narres lo que ejecutas paso a paso. Si el usuario solo conversa, contesta normal, sin ejecutar nada."
-                : "");
+                : "")
+                + "\n\nREPRODUCCION INLINE: Cuando descargues, generes o el usuario pida reproducir aqui en el chat un archivo local de audio (.mp3, .webm, .opus, .m4a, .ogg, .wav), responde unicamente incluyendo [[AUDIO:/ruta/absoluta/archivo]] (sin abrir selectores externos). Para video (.mp4, .webm, .mkv, .3gp), incluye [[VIDEO:/ruta/absoluta/archivo]]. Para imagenes locales, incluye [[IMAGE:/ruta/absoluta/archivo]].";
     }
 
     private String systemPromptBase() {
