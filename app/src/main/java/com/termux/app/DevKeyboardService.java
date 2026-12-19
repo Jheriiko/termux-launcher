@@ -63,57 +63,7 @@ public class DevKeyboardService extends InputMethodService {
         } catch (Exception ignored) {}
     }
 
-    private View wrapWithProBar(View base) {
-        if (base == null) return null;
-        float d = getResources().getDisplayMetrics().density;
-        int p6 = (int) (6 * d), p10 = (int) (10 * d);
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setBackgroundColor(0xFF12161D);
-
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(p6, p6, p6, p6);
-
-        String[][] items = new String[][]{
-            {"✦ Mejorar con IA", "ai"},
-            {"💬 Auto", "auto"},
-            {"🏠 Inicio", "home"}
-        };
-        for (final String[] it : items) {
-            TextView b = new TextView(this);
-            b.setText(it[0]);
-            b.setTextColor(Color.WHITE);
-            b.setTextSize(12f);
-            b.setTypeface(null, Typeface.BOLD);
-            b.setGravity(Gravity.CENTER);
-            b.setPadding(p10, p6, p10, p6);
-            GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(10 * d);
-            g.setColor("ai".equals(it[1]) ? 0xFF6B4FD8 : 0xFF263340);
-            b.setBackground(g);
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    if ("ai".equals(it[1])) kbProAiAction();
-                    else if ("auto".equals(it[1])) {
-                        Intent i = new Intent(DevKeyboardService.this, AutoReplyActivity.class);
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                        startActivity(i);
-                    } else {
-                        Intent i = new Intent(DevKeyboardService.this, HomeActivity.class);
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                        startActivity(i);
-                    }
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            lp.setMargins((int) (3 * d), 0, (int) (3 * d), 0);
-            bar.addView(b, lp);
-        }
-        wrap.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-        wrap.addView(base, new LinearLayout.LayoutParams(-1, -2));
-        return wrap;
-    }
+    private View wrapWithProBar(View base) { if (base == null) return null; final float d = getResources().getDisplayMetrics().density; final int p6 = (int) (6 * d), p10 = (int) (10 * d); final boolean claro = "claro".equals(themePref); final int bgBar = claro ? 0xFFE3E8EE : 0xFF12161D; final int btnBg = claro ? 0xFFCBD4DE : 0xFF263340; final int txtClr = claro ? 0xFF1A222B : Color.WHITE; LinearLayout wrap = new LinearLayout(this); wrap.setOrientation(LinearLayout.VERTICAL); wrap.setBackgroundColor(bgBar); LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setPadding(p6, p6, p6, p6); final android.widget.HorizontalScrollView clipScroll = new android.widget.HorizontalScrollView(this); clipScroll.setHorizontalScrollBarEnabled(false); clipScroll.setVisibility(View.GONE); final LinearLayout clipRow = new LinearLayout(this); clipRow.setOrientation(LinearLayout.HORIZONTAL); clipRow.setPadding(p6, 0, p6, p6); clipScroll.addView(clipRow); String[][] items = new String[][]{{"✦ Mejorar con IA", "ai"}, {"📋", "clip"}, {"⇤", "homekey"}, {"⇥", "endkey"}, {"💬 Auto", "auto"}, {"🏠 Inicio", "home"}}; for (final String[] it : items) { TextView b = new TextView(this); b.setText(it[0]); boolean isAi = "ai".equals(it[1]); boolean isCompact = "clip".equals(it[1]) || "homekey".equals(it[1]) || "endkey".equals(it[1]); b.setTextColor(isAi ? Color.WHITE : txtClr); b.setTextSize(12f); b.setTypeface(null, Typeface.BOLD); b.setGravity(Gravity.CENTER); b.setPadding(isCompact ? p6 : p10, p6, isCompact ? p6 : p10, p6); GradientDrawable g = new GradientDrawable(); g.setCornerRadius(10 * d); g.setColor(isAi ? 0xFF6B4FD8 : btnBg); b.setBackground(g); b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if ("ai".equals(it[1])) kbProAiAction(); else if ("homekey".equals(it[1])) { tap(v); sendKey(KeyEvent.KEYCODE_MOVE_HOME, meta()); } else if ("endkey".equals(it[1])) { tap(v); sendKey(KeyEvent.KEYCODE_MOVE_END, meta()); } else if ("clip".equals(it[1])) { tap(v); captureClipboard(); if (clipScroll.getVisibility() == View.VISIBLE) { clipScroll.setVisibility(View.GONE); } else { clipRow.removeAllViews(); if (clipHistory.isEmpty()) { TextView empty = new TextView(DevKeyboardService.this); empty.setText("Portapapeles vacío"); empty.setTextColor(txtClr); empty.setTextSize(11f); empty.setPadding(p10, p6, p10, p6); clipRow.addView(empty); } else { for (final String chip : clipHistory) { TextView cv = new TextView(DevKeyboardService.this); String label = chip.replace((char) 10, ' ').replace((char) 13, ' ').trim(); if (label.length() > 24) label = label.substring(0, 24) + "..."; cv.setText(label); cv.setTextColor(txtClr); cv.setTextSize(11f); cv.setPadding(p10, p6, p10, p6); GradientDrawable cg = new GradientDrawable(); cg.setCornerRadius(8 * d); cg.setColor(btnBg); cv.setBackground(cg); LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2); clp.setMargins((int) (2 * d), 0, (int) (4 * d), 0); cv.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v2) { tap(v2); commit(chip); clipScroll.setVisibility(View.GONE); } }); clipRow.addView(cv, clp); } } clipScroll.setVisibility(View.VISIBLE); } } else if ("auto".equals(it[1])) { Intent i = new Intent(DevKeyboardService.this, AutoReplyActivity.class); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT); startActivity(i); } else { Intent i = new Intent(DevKeyboardService.this, HomeActivity.class); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT); startActivity(i); } } }); LinearLayout.LayoutParams lp = isCompact ? new LinearLayout.LayoutParams(-2, -2) : new LinearLayout.LayoutParams(0, -2, isAi ? 1f : 0.7f); lp.setMargins((int) (3 * d), 0, (int) (3 * d), 0); bar.addView(b, lp); } wrap.addView(bar, new LinearLayout.LayoutParams(-1, -2)); wrap.addView(clipScroll, new LinearLayout.LayoutParams(-1, -2)); wrap.addView(base, new LinearLayout.LayoutParams(-1, -2)); return wrap; }
 
 
     private static final String[] D1 = {"Esc", "Tab", "Ctrl", "Alt", "\u2190", "\u2193", "\u2191", "\u2192", "IA"};
@@ -137,7 +87,7 @@ public class DevKeyboardService extends InputMethodService {
     private int shift = 0;
     private long lastShift = 0;
     private boolean ctrl = false;
-    private boolean alt = false;
+    private boolean alt = false; private float spaceDownX = 0f; private float spaceLastX = 0f; private boolean spaceSliding = false; private final java.util.List<String> clipHistory = new java.util.ArrayList<String>(); private void captureClipboard() { try { android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE); if (cm == null || !cm.hasPrimaryClip()) return; android.content.ClipData cd = cm.getPrimaryClip(); if (cd == null || cd.getItemCount() == 0) return; CharSequence cs = cd.getItemAt(0).coerceToText(this); if (cs == null) return; String s = cs.toString(); if (s.trim().length() == 0) return; clipHistory.remove(s); clipHistory.add(0, s); while (clipHistory.size() > 10) clipHistory.remove(clipHistory.size() - 1); } catch (Exception ignored) {} }
     private int repeatCode = 0;
 
     // Configuracion (se lee de ~/.termux-dev/teclado.conf)
@@ -427,7 +377,7 @@ public class DevKeyboardService extends InputMethodService {
         root.setOrientation(LinearLayout.VERTICAL);
         loadConfig();
         render();
-        return wrapWithProBar(root);
+        captureClipboard(); return wrapWithProBar(root);
     }
 
     @Override
@@ -740,14 +690,14 @@ public class DevKeyboardService extends InputMethodService {
             @Override
             public void onClick(View v) {
                 tap(v);
-                sendKey(KeyEvent.KEYCODE_ESCAPE, 0);
+                sendKey(KeyEvent.KEYCODE_ESCAPE, meta());
             }
         }));
         r.addView(specialKey("Tab", 1f, cSpecial, cText, 13f, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 tap(v);
-                sendKey(KeyEvent.KEYCODE_TAB, 0);
+                sendKey(KeyEvent.KEYCODE_TAB, meta());
             }
         }));
         r.addView(specialKey("Ctrl", 1f, ctrl ? cAccent : cSpecial,
@@ -891,13 +841,7 @@ public class DevKeyboardService extends InputMethodService {
                 }
             }
         }));
-        r.addView(specialKey("espacio", dictado ? 2f : 3f, cKey, cText, 14f, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                tap(v);
-                typeText(" ");
-            }
-        }));
+        View spaceKey = specialKey("espacio", dictado ? 2f : 3f, cKey, cText, 14f, null); spaceKey.setOnTouchListener(new View.OnTouchListener() { @Override public boolean onTouch(View v, MotionEvent e) { int a = e.getActionMasked(); if (a == MotionEvent.ACTION_DOWN) { spaceDownX = e.getRawX(); spaceLastX = spaceDownX; spaceSliding = false; v.setPressed(true); return true; } else if (a == MotionEvent.ACTION_MOVE) { float dx = e.getRawX() - spaceLastX; if (Math.abs(dx) >= dp(14)) { spaceSliding = true; sendKey(dx > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT, meta()); spaceLastX = e.getRawX(); } return true; } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) { v.setPressed(false); if (!spaceSliding) { tap(v); typeText(" "); } return true; } return false; } }); r.addView(spaceKey);
         r.addView(textKey(".", 1f, cKey, 17f));
         r.addView(specialKey("\u21b5", 1.5f, cAccent, Color.WHITE, 20f, new View.OnClickListener() {
             @Override
