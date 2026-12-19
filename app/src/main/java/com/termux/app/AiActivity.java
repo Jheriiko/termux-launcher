@@ -1201,7 +1201,7 @@ public class AiActivity extends Activity {
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                 } else {
-                    Intent i = new Intent(this, AiActivity.class);
+                    Intent i = new Intent(this, HomeActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);

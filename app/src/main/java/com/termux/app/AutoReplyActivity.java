@@ -301,6 +301,16 @@ public class AutoReplyActivity extends Activity {
             public void onClick(View v) {
             }
         }), nlp3);
+        LinearLayout.LayoutParams nlp4 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp4.setMargins(dp(3), 0, dp(3), 0);
+        navBar.addView(makeArChip("📱 WA", 0xFF00A884, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(AutoReplyActivity.this, WhatsAppChatActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                startActivity(i);
+            }
+        }), nlp4);
         box.addView(navBar, 0);
 
         // Perfiles rápidos
@@ -596,7 +606,7 @@ public class AutoReplyActivity extends Activity {
                     startActivity(i);
                     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
                 } else {
-                    Intent i = new Intent(this, HomeActivity.class);
+                    Intent i = new Intent(this, WhatsAppChatActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                     startActivity(i);
                 }

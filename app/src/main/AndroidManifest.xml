@@ -314,6 +314,11 @@
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name="com.termux.app.WhatsAppChatActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
         <service
             android:name="com.termux.app.AutoReplyService"
             android:label="Autorespuesta Termux Dev"

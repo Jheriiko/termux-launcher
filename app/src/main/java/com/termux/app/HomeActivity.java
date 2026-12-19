@@ -975,6 +975,16 @@ public class HomeActivity extends Activity {
         }
     }
 
+    private void openWhatsApp() {
+        try {
+            Intent i = new Intent(this, WhatsAppChatActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+        } catch (Exception e) {
+            note("No se pudo abrir WhatsApp Bot");
+        }
+    }
+
     private void openAutoReply() {
         try {
             Intent i = new Intent(this, AutoReplyActivity.class);
@@ -3060,7 +3070,7 @@ public class HomeActivity extends Activity {
                         if (dx < 0) {
                             openJarvis();
                         } else {
-                            openAutoReply();
+                            openWhatsApp();
                             overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right);
                         }
                     }
