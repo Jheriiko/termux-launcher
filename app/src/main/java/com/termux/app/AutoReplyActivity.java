@@ -1,8 +1,4 @@
 package com.termux.app;
-import android.graphics.Typeface;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -10,6 +6,7 @@ import android.app.TimePickerDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -34,13 +31,41 @@ import android.widget.TextView;
 import android.widget.TimePicker;
 import android.widget.Toast;
 
-/** Pantalla de la autorespuesta: todo se guarda al instante. */
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/** Pantalla de la autorespuesta: panel AutoResponder 100% basado en Bot Multi-Cuenta. */
 public class AutoReplyActivity extends Activity {
 
+    private static final String TERMUX_HOME = "/data/data/com.termux/files/home";
+    private static final String TERMUX_PREFIX = "/data/data/com.termux/files/usr";
+    private static final String DEV_DIR = TERMUX_HOME + "/.termux-dev";
+
+    private static final int C_BG = 0xFF0F1419;
+    private static final int C_CARD = 0xFF1A222B;
+    private static final int C_FIELD = 0xFF263340;
+    private static final int C_TEXT = 0xFFE8EEF4;
+    private static final int C_SUB = 0xFF9AA8B6;
+    private static final int C_OK = 0xFF25D366;
+    private static final int C_WARN = 0xFFFF6B5E;
+
     private float swipeStartX, swipeStartY;
+    private AutoReplyService.Cfg c;
+    private LinearLayout box;
+    private ScrollView scroll;
+
+    private interface Setter {
+        void set(String v);
+    }
 
     private File arConfDir() {
-        File d = new File(new File(getFilesDir(), "home"), ".termux-dev");
+        File d = new File(DEV_DIR);
         if (!d.exists()) d.mkdirs();
         return d;
     }
@@ -60,10 +85,105 @@ public class AutoReplyActivity extends Activity {
 
     private void writeSmallFile(File f, String text) {
         try {
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
             FileOutputStream fos = new FileOutputStream(f);
             fos.write(text.getBytes("UTF-8"));
             fos.close();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void writeSecretFile(File f, String text) {
+        try {
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write(text.getBytes("UTF-8"));
+            fos.close();
+            f.setReadable(false, false);
+            f.setReadable(true, true);
+            f.setWritable(false, false);
+            f.setWritable(true, true);
+            f.setExecutable(false, false);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private org.json.JSONObject readJsonFile(File f) {
+        try {
+            if (!f.exists()) return new org.json.JSONObject();
+            String raw = readSmallFile(f, "{}").trim();
+            if (raw.length() == 0) return new org.json.JSONObject();
+            return new org.json.JSONObject(raw);
+        } catch (Exception e) {
+            return new org.json.JSONObject();
+        }
+    }
+
+    private void saveJsonField(File f, String key, String value) {
+        try {
+            org.json.JSONObject jo = readJsonFile(f);
+            jo.put(key, value);
+            writeSecretFile(f, jo.toString(2));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void runShellCtl(final String scriptPath, final String... args) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String msg;
+                try {
+                    String resolvedScript = scriptPath;
+                    if (resolvedScript.startsWith("~/")) {
+                        resolvedScript = TERMUX_HOME + resolvedScript.substring(1);
+                    }
+                    List<String> cmd = new ArrayList<String>();
+                    cmd.add(TERMUX_PREFIX + "/bin/bash");
+                    cmd.add(resolvedScript);
+                    if (args != null) {
+                        for (String a : args) {
+                            if (a != null) cmd.add(a);
+                        }
+                    }
+                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    Map<String, String> env = pb.environment();
+                    env.put("HOME", TERMUX_HOME);
+                    env.put("PREFIX", TERMUX_PREFIX);
+                    env.put("PATH", TERMUX_PREFIX + "/bin:/system/bin:/system/xbin");
+                    env.put("LD_LIBRARY_PATH", TERMUX_PREFIX + "/lib");
+                    pb.redirectErrorStream(true);
+                    Process p = pb.start();
+                    BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) {
+                        if (sb.length() > 0) sb.append(" ");
+                        sb.append(ln.trim());
+                    }
+                    br.close();
+                    p.waitFor();
+                    String fallback = (args != null && args.length > 0) ? args[0] : scriptPath;
+                    msg = sb.length() > 0 ? sb.toString() : ("Listo: " + fallback);
+                } catch (Exception e) {
+                    msg = "Error ejecutando control: " + e.getMessage();
+                }
+                final String outMsg = msg;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Toast.makeText(AutoReplyActivity.this, outMsg, Toast.LENGTH_LONG).show();
+                        render();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void runTgCtl(final String cmd) {
+        runShellCtl(TERMUX_HOME + "/.local/bin/tg-userbot-ctl", cmd);
     }
 
     private TextView makeArChip(String label, int color, View.OnClickListener l) {
@@ -82,16 +202,82 @@ public class AutoReplyActivity extends Activity {
         return tv;
     }
 
+    private void showTgLoginDialog(final int slot) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(18), dp(10), dp(18), dp(4));
+
+        layout.addView(text("Ingresa el número de teléfono con código de país (ej. +573001234567):", 12, C_SUB, false));
+        final EditText phoneInput = edit("", "+573001234567", false, InputType.TYPE_CLASS_PHONE, null);
+        layout.addView(phoneInput);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Telegram C" + slot + " — Paso 1: Teléfono")
+                .setView(layout)
+                .setPositiveButton("Enviar código", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        final String phone = phoneInput.getText().toString().trim();
+                        if (phone.length() == 0) {
+                            Toast.makeText(AutoReplyActivity.this, "Ingresa un número válido", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        runShellCtl(TERMUX_HOME + "/.local/bin/tg-account-ctl", "send-code", String.valueOf(slot), phone);
+                        showTgVerifyDialog(slot);
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void showTgVerifyDialog(final int slot) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(18), dp(10), dp(18), dp(4));
+
+        layout.addView(text("Código de verificación de Telegram:", 12, C_SUB, false));
+        final EditText codeInput = edit("", "12345", false, InputType.TYPE_CLASS_NUMBER, null);
+        layout.addView(codeInput);
+
+        layout.addView(text("Contraseña 2FA (opcional, si tu cuenta la usa):", 12, C_SUB, false));
+        final EditText twoFaInput = edit("", "Contraseña 2FA", false, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, null);
+        layout.addView(twoFaInput);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Telegram C" + slot + " — Paso 2: Confirmar")
+                .setView(layout)
+                .setPositiveButton("Confirmar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        final String code = codeInput.getText().toString().trim();
+                        final String twoFa = twoFaInput.getText().toString();
+                        if (code.length() == 0) {
+                            Toast.makeText(AutoReplyActivity.this, "Ingresa el código de Telegram", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (twoFa != null && twoFa.length() > 0) {
+                            runShellCtl(TERMUX_HOME + "/.local/bin/tg-account-ctl", "verify", String.valueOf(slot), code, twoFa);
+                        } else {
+                            runShellCtl(TERMUX_HOME + "/.local/bin/tg-account-ctl", "verify", String.valueOf(slot), code);
+                        }
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
     private void injectProCards() {
         if (box == null) return;
 
+        // Navegación superior
         LinearLayout navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setPadding(0, 0, 0, dp(10));
         LinearLayout.LayoutParams nlp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nlp1.setMargins(dp(3), 0, dp(3), 0);
         navBar.addView(makeArChip("🏠 Inicio", C_FIELD, new View.OnClickListener() {
-            @Override public void onClick(View v) {
+            @Override
+            public void onClick(View v) {
                 Intent i = new Intent(AutoReplyActivity.this, HomeActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                 startActivity(i);
@@ -100,7 +286,8 @@ public class AutoReplyActivity extends Activity {
         LinearLayout.LayoutParams nlp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nlp2.setMargins(dp(3), 0, dp(3), 0);
         navBar.addView(makeArChip("✦ IA", C_FIELD, new View.OnClickListener() {
-            @Override public void onClick(View v) {
+            @Override
+            public void onClick(View v) {
                 Intent i = new Intent(AutoReplyActivity.this, AiActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                 startActivity(i);
@@ -110,10 +297,13 @@ public class AutoReplyActivity extends Activity {
         LinearLayout.LayoutParams nlp3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nlp3.setMargins(dp(3), 0, dp(3), 0);
         navBar.addView(makeArChip("💬 AutoResponder", 0xFF1F9D55, new View.OnClickListener() {
-            @Override public void onClick(View v) {}
+            @Override
+            public void onClick(View v) {
+            }
         }), nlp3);
         box.addView(navBar, 0);
 
+        // Perfiles rápidos
         final File profFile = new File(arConfDir(), "autoreply_profile.conf");
         String curProf = readSmallFile(profFile, "trabajo").trim();
 
@@ -128,10 +318,11 @@ public class AutoReplyActivity extends Activity {
         };
         for (final String[] pr : profs) {
             boolean sel = curProf.startsWith(pr[1]);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, -2, 1f);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             plp.setMargins(dp(2), 0, dp(2), 0);
             row1.addView(makeArChip(pr[0], sel ? 0xFF25D366 : C_FIELD, new View.OnClickListener() {
-                @Override public void onClick(View v) {
+                @Override
+                public void onClick(View v) {
                     writeSmallFile(profFile, pr[1] + "\n" + pr[2]);
                     Toast.makeText(AutoReplyActivity.this, "Perfil activo: " + pr[0], Toast.LENGTH_SHORT).show();
                     render();
@@ -147,105 +338,217 @@ public class AutoReplyActivity extends Activity {
         desc.setPadding(0, dp(8), 0, 0);
         profCard.addView(desc);
 
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.setMargins(0, 0, 0, dp(10));
-        if (profCard != null && profCard.getParent() instanceof android.view.ViewGroup) {
-            ((android.view.ViewGroup) profCard.getParent()).removeView(profCard);
-        }
-        android.view.View profTarget = (profCard.getParent() == box)
-                ? profCard
-                : (profCard.getParent() instanceof android.view.View && ((android.view.View) profCard.getParent()).getParent() == box)
-                    ? (android.view.View) profCard.getParent()
-                    : null;
-        if (profTarget != null) {
-            box.removeView(profTarget);
-            box.addView(profTarget, Math.min(1, box.getChildCount()), clp);
-        } else if (profCard.getParent() == null) {
+        if (profCard.getParent() == box) {
+            box.removeView(profCard);
             box.addView(profCard, Math.min(1, box.getChildCount()), clp);
         }
 
-        // Tarjeta Telegram: 2 métodos de respuesta (Notificaciones / Userbot / Híbrido)
-        final File tgCfgFile = new File("/data/data/com.termux/files/home/.termux-dev/telegram_userbot.json");
-        final File tgStatusFile = new File("/data/data/com.termux/files/home/.termux-dev/tg_userbot.status");
-        String tgCurMode = "hybrid";
+        // Tarjeta Telegram Bot (hasta 3 cuentas) - modo fijado a "userbot"
+        final File tgCfgFile = new File(arConfDir(), "telegram_userbot.json");
+        final File tgStatusFile = new File(arConfDir(), "tg_userbot.status");
         try {
-            if (tgCfgFile.exists()) {
-                org.json.JSONObject jo = new org.json.JSONObject(readSmallFile(tgCfgFile, "{}"));
-                tgCurMode = jo.optString("mode", "hybrid").trim().toLowerCase();
+            org.json.JSONObject jo = readJsonFile(tgCfgFile);
+            if (!"userbot".equals(jo.optString("mode", ""))) {
+                jo.put("mode", "userbot");
+                writeSecretFile(tgCfgFile, jo.toString(2));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
         String tgSt = readSmallFile(tgStatusFile, "DETENIDO").trim();
 
-        LinearLayout tgCard = card("Telegram: 2 métodos de respuesta");
+        LinearLayout tgCard = card("✈️ Telegram Bot (hasta 3 cuentas)");
         TextView tgInfo = new TextView(this);
-        tgInfo.setText("Estado Userbot: " + tgSt + "\nModo activo: " + tgCurMode);
+        tgInfo.setText("Estado: " + tgSt + "\nModo fijo: userbot (sin notificaciones)");
         tgInfo.setTextColor(C_SUB);
         tgInfo.setTextSize(12f);
         tgInfo.setPadding(0, 0, 0, dp(8));
         tgCard.addView(tgInfo);
 
-        LinearLayout tgModes = new LinearLayout(this);
-        tgModes.setOrientation(LinearLayout.HORIZONTAL);
-        String[][] tgOpts = new String[][]{
-            {"🔔 Notif.", "notifications"},
-            {"🤖 Userbot", "userbot"},
-            {"⚡ Híbrido", "hybrid"}
-        };
-        for (final String[] opt : tgOpts) {
-            boolean active = opt[1].equals(tgCurMode);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-            tlp.setMargins(dp(2), 0, dp(2), 0);
-            tgModes.addView(makeArChip(opt[0], active ? 0xFF0088CC : C_FIELD, new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    try {
-                        org.json.JSONObject jo = tgCfgFile.exists()
-                                ? new org.json.JSONObject(readSmallFile(tgCfgFile, "{}"))
-                                : new org.json.JSONObject();
-                        jo.put("mode", opt[1]);
-                        writeSmallFile(tgCfgFile, jo.toString(2));
-                        Toast.makeText(AutoReplyActivity.this, "Telegram modo: " + opt[1], Toast.LENGTH_SHORT).show();
-                        render();
-                    } catch (Exception e) {
-                        Toast.makeText(AutoReplyActivity.this, "Error guardando modo: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                    }
+        String[] tgSessionFiles = new String[]{"tg_userbot.session", "tg_cuenta2.session", "tg_cuenta3.session"};
+        for (int i = 0; i < 3; i++) {
+            final int slot = i + 1;
+            File sess = new File(arConfDir(), tgSessionFiles[i]);
+            boolean connected = sess.exists();
+
+            LinearLayout slotRow = new LinearLayout(this);
+            slotRow.setOrientation(LinearLayout.VERTICAL);
+            slotRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+            GradientDrawable sg = new GradientDrawable();
+            sg.setColor(C_FIELD);
+            sg.setCornerRadius(dp(10));
+            slotRow.setBackground(sg);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = dp(6);
+            slotRow.setLayoutParams(slp);
+
+            TextView stTv = text("C" + slot + " (" + tgSessionFiles[i] + "): " + (connected ? "✅ Conectada" : "⚪ Sin vincular"),
+                    13, connected ? C_OK : C_SUB, true);
+            slotRow.addView(stTv);
+            slotRow.addView(makeArChip("+ Registrar / Re-vincular C" + slot, 0xFF0088CC, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showTgLoginDialog(slot);
                 }
-            }), tlp);
+            }));
+            tgCard.addView(slotRow);
         }
-        tgCard.addView(tgModes);
 
         LinearLayout tgBtns = new LinearLayout(this);
         tgBtns.setOrientation(LinearLayout.HORIZONTAL);
-        tgBtns.setPadding(0, dp(8), 0, 0);
-        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        tgBtns.setPadding(0, dp(10), 0, 0);
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         blp1.setMargins(dp(2), 0, dp(2), 0);
-        tgBtns.addView(makeArChip("▶ Iniciar Userbot", 0xFF1F9D55, new View.OnClickListener() {
-            @Override public void onClick(View v) {
+        tgBtns.addView(makeArChip("▶ Iniciar Telegram (3 cuentas)", 0xFF1F9D55, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
                 runTgCtl("start");
             }
         }), blp1);
-        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         blp2.setMargins(dp(2), 0, dp(2), 0);
-        tgBtns.addView(makeArChip("⏹ Detener Userbot", 0xFFB00020, new View.OnClickListener() {
-            @Override public void onClick(View v) {
+        tgBtns.addView(makeArChip("⏹ Detener Telegram", 0xFFB00020, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
                 runTgCtl("stop");
             }
         }), blp2);
         tgCard.addView(tgBtns);
 
-        LinearLayout.LayoutParams tgClp = new LinearLayout.LayoutParams(-1, -2);
-        tgClp.setMargins(0, 0, 0, dp(10));
-        android.view.View tgTarget = (tgCard.getParent() == box)
-                ? tgCard
-                : (tgCard.getParent() instanceof android.view.View && ((android.view.View) tgCard.getParent()).getParent() == box)
-                    ? (android.view.View) tgCard.getParent()
-                    : null;
-        if (tgTarget != null) {
-            box.removeView(tgTarget);
-            box.addView(tgTarget, Math.min(2, box.getChildCount()), tgClp);
-        } else if (tgCard.getParent() == null) {
-            box.addView(tgCard, Math.min(2, box.getChildCount()), tgClp);
+        if (tgCard.getParent() == box) {
+            box.removeView(tgCard);
+            box.addView(tgCard, Math.min(2, box.getChildCount()), clp);
         }
 
+        // Tarjeta WhatsApp Bot (Oficial + No Oficial)
+        final File waBotFile = new File(arConfDir(), "wa_bot.json");
+        final File waCloudFile = new File(arConfDir(), "wa_cloud.json");
+        org.json.JSONObject waBotJo = readJsonFile(waBotFile);
+        final String waMode = "baileys".equalsIgnoreCase(waBotJo.optString("mode", "cloud")) ? "baileys" : "cloud";
+
+        LinearLayout waCard = card("💬 WhatsApp Bot (Oficial + No Oficial)");
+        LinearLayout waModes = new LinearLayout(this);
+        waModes.setOrientation(LinearLayout.HORIZONTAL);
+        waModes.setPadding(0, dp(6), 0, dp(6));
+
+        LinearLayout.LayoutParams wlp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wlp1.setMargins(dp(2), 0, dp(2), 0);
+        waModes.addView(makeArChip("☁️ Oficial (Cloud API)", "cloud".equals(waMode) ? 0xFF25D366 : C_FIELD, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveJsonField(waBotFile, "mode", "cloud");
+                Toast.makeText(AutoReplyActivity.this, "WhatsApp modo: cloud", Toast.LENGTH_SHORT).show();
+                render();
+            }
+        }), wlp1);
+
+        LinearLayout.LayoutParams wlp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wlp2.setMargins(dp(2), 0, dp(2), 0);
+        waModes.addView(makeArChip("🔗 No oficial (Baileys)", "baileys".equals(waMode) ? 0xFFE67E22 : C_FIELD, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveJsonField(waBotFile, "mode", "baileys");
+                Toast.makeText(AutoReplyActivity.this, "WhatsApp modo: baileys", Toast.LENGTH_SHORT).show();
+                render();
+            }
+        }), wlp2);
+        waCard.addView(waModes);
+
+        if ("cloud".equals(waMode)) {
+            org.json.JSONObject cloudJo = readJsonFile(waCloudFile);
+            waCard.addView(text("Sin riesgo de baneo; usa Meta Developers + Webhook HTTPS", 12, C_OK, false));
+            waCard.addView(text("phone_number_id:", 12, C_SUB, false));
+            waCard.addView(editRaw(cloudJo.optString("phone_number_id", ""), "Ej: 123456789012345", InputType.TYPE_CLASS_TEXT, new Setter() {
+                @Override
+                public void set(String v) {
+                    saveJsonField(waCloudFile, "phone_number_id", v.trim());
+                }
+            }));
+            waCard.addView(text("access_token:", 12, C_SUB, false));
+            waCard.addView(editRaw(cloudJo.optString("access_token", ""), "Token permanente o temporal", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, new Setter() {
+                @Override
+                public void set(String v) {
+                    saveJsonField(waCloudFile, "access_token", v.trim());
+                }
+            }));
+            waCard.addView(text("verify_token:", 12, C_SUB, false));
+            waCard.addView(editRaw(cloudJo.optString("verify_token", ""), "Token de verificación del webhook", InputType.TYPE_CLASS_TEXT, new Setter() {
+                @Override
+                public void set(String v) {
+                    saveJsonField(waCloudFile, "verify_token", v.trim());
+                }
+            }));
+        } else {
+            waCard.addView(text("⚠ No oficial: usa un número secundario por riesgo de bloqueo", 12, C_WARN, true));
+            waCard.addView(text("phone:", 12, C_SUB, false));
+            final EditText waPhoneEdit = editRaw(waBotJo.optString("phone", ""), "+573001234567", InputType.TYPE_CLASS_PHONE, new Setter() {
+                @Override
+                public void set(String v) {
+                    saveJsonField(waBotFile, "phone", v.trim());
+                }
+            });
+            waCard.addView(waPhoneEdit);
+
+            LinearLayout waBtns = new LinearLayout(this);
+            waBtns.setOrientation(LinearLayout.HORIZONTAL);
+            waBtns.setPadding(0, dp(8), 0, 0);
+            LinearLayout.LayoutParams wblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            wblp.setMargins(dp(2), 0, dp(2), 0);
+            waBtns.addView(makeArChip("🔗 Vincular por código", 0xFF0088CC, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    String phone = waPhoneEdit.getText().toString().trim();
+                    saveJsonField(waBotFile, "phone", phone);
+                    runShellCtl("~/.local/bin/wa-baileys-ctl", "pair", phone);
+                }
+            }), wblp);
+            waBtns.addView(makeArChip("▶ Iniciar WA Bot", 0xFF1F9D55, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    runShellCtl("~/.local/bin/wa-baileys-ctl", "start");
+                }
+            }), wblp);
+            waBtns.addView(makeArChip("⏹ Detener WA Bot", 0xFFB00020, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    runShellCtl("~/.local/bin/wa-baileys-ctl", "stop");
+                }
+            }), wblp);
+            waCard.addView(waBtns);
+        }
+
+        if (waCard.getParent() == box) {
+            box.removeView(waCard);
+            box.addView(waCard, Math.min(3, box.getChildCount()), clp);
+        }
+
+        // Tarjeta Messenger Bot (Página Oficial Meta)
+        final File msgFile = new File(arConfDir(), "messenger_bot.json");
+        org.json.JSONObject msgJo = readJsonFile(msgFile);
+        LinearLayout msgCard = card("💙 Messenger Bot (Página Oficial Meta)");
+        msgCard.addView(text("Solo Páginas de Facebook (API oficial)", 12, C_SUB, false));
+        msgCard.addView(text("page_id:", 12, C_SUB, false));
+        msgCard.addView(editRaw(msgJo.optString("page_id", ""), "ID de la Página de Facebook", InputType.TYPE_CLASS_TEXT, new Setter() {
+            @Override
+            public void set(String v) {
+                saveJsonField(msgFile, "page_id", v.trim());
+            }
+        }));
+        msgCard.addView(text("page_access_token:", 12, C_SUB, false));
+        msgCard.addView(editRaw(msgJo.optString("page_access_token", ""), "Token de acceso de la Página", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, new Setter() {
+            @Override
+            public void set(String v) {
+                saveJsonField(msgFile, "page_access_token", v.trim());
+            }
+        }));
+
+        if (msgCard.getParent() == box) {
+            box.removeView(msgCard);
+            box.addView(msgCard, Math.min(4, box.getChildCount()), clp);
+        }
+
+        // Registro en vivo de autorespuestas
         LinearLayout logCard = card("Registro en Vivo de Autorespuestas");
         final File logFile = new File(arConfDir(), "autoreply.log");
         String logs = readSmallFile(logFile, "Aún no hay respuestas registradas en autoreply.log");
@@ -259,21 +562,22 @@ public class AutoReplyActivity extends Activity {
         LinearLayout logBtns = new LinearLayout(this);
         logBtns.setOrientation(LinearLayout.HORIZONTAL);
         logBtns.setPadding(0, dp(8), 0, 0);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         blp.setMargins(dp(3), 0, dp(3), 0);
         logBtns.addView(makeArChip("🔄 Actualizar", C_FIELD, new View.OnClickListener() {
-            @Override public void onClick(View v) { render(); }
+            @Override
+            public void onClick(View v) {
+                render();
+            }
         }), blp);
         logBtns.addView(makeArChip("🧹 Limpiar registro", 0xFF8B2635, new View.OnClickListener() {
-            @Override public void onClick(View v) {
+            @Override
+            public void onClick(View v) {
                 writeSmallFile(logFile, "");
                 render();
             }
         }), blp);
         logCard.addView(logBtns);
-        if (logCard.getParent() == null) {
-            box.addView(logCard, clp);
-        }
     }
 
     @Override
@@ -302,25 +606,6 @@ public class AutoReplyActivity extends Activity {
         return super.dispatchTouchEvent(ev);
     }
 
-
-
-
-    private static final int C_BG = 0xFF0F1419;
-    private static final int C_CARD = 0xFF1A222B;
-    private static final int C_FIELD = 0xFF263340;
-    private static final int C_TEXT = 0xFFE8EEF4;
-    private static final int C_SUB = 0xFF9AA8B6;
-    private static final int C_OK = 0xFF25D366;
-    private static final int C_WARN = 0xFFFF6B5E;
-
-    private AutoReplyService.Cfg c;
-    private LinearLayout box;
-    private ScrollView scroll;
-
-    private interface Setter {
-        void set(String v);
-    }
-
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -342,15 +627,6 @@ public class AutoReplyActivity extends Activity {
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
-    }
-
-    private boolean listenerEnabled() {
-        try {
-            String s = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-            return s != null && s.contains(getPackageName());
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     // ---------------------------------------------------------------- UI helpers
@@ -377,7 +653,7 @@ public class AutoReplyActivity extends Activity {
         t.setText(s);
         t.setTextSize(size);
         t.setTextColor(color);
-        if (bold) t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+        if (bold) t.setTypeface(t.getTypeface(), Typeface.BOLD);
         t.setPadding(0, dp(3), 0, dp(3));
         return t;
     }
@@ -398,6 +674,41 @@ public class AutoReplyActivity extends Activity {
         lp.rightMargin = dp(6);
         bt.setLayoutParams(lp);
         return bt;
+    }
+
+    private EditText editRaw(String value, String hint, int inputType, final Setter s) {
+        EditText e = new EditText(this);
+        e.setText(value);
+        e.setHint(hint);
+        e.setHintTextColor(C_SUB);
+        e.setTextColor(C_TEXT);
+        e.setTextSize(14);
+        e.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(C_FIELD);
+        g.setCornerRadius(dp(10));
+        e.setBackground(g);
+        e.setInputType(inputType);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        e.setLayoutParams(lp);
+        if (s != null) {
+            e.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence a, int b, int c2, int d) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence a, int b, int c2, int d) {
+                }
+
+                @Override
+                public void afterTextChanged(Editable ed) {
+                    s.set(ed.toString());
+                }
+            });
+        }
+        return e;
     }
 
     private EditText edit(String value, String hint, boolean multi, int inputType, final Setter s) {
@@ -459,10 +770,10 @@ public class AutoReplyActivity extends Activity {
         c = AutoReplyService.load();
         box.removeAllViews();
 
-        box.addView(text("\uD83D\uDCAC  Autorespuesta", 24, C_TEXT, true));
-        box.addView(text("Contesta solo los mensajes que te llegan por notificación, como WhatsAuto.", 13, C_SUB, false));
+        box.addView(text("\uD83D\uDCAC  AutoResponder Bot", 24, C_TEXT, true));
+        box.addView(text("Panel multi-cuenta basado en Bots: Telegram (3 cuentas), WhatsApp (Oficial/Baileys) y Messenger.", 13, C_SUB, false));
 
-        // ---- Estado
+        // ---- Estado general
         LinearLayout st = card(null);
         Switch sw = new Switch(this);
         sw.setText("Autorespuesta activada");
@@ -474,32 +785,10 @@ public class AutoReplyActivity extends Activity {
             public void onCheckedChanged(CompoundButton v, boolean on) {
                 c.enabled = on;
                 AutoReplyService.save(c);
-                AutoReplyService.rescheduleSweep();
-                if (on && AutoReplyService.connected) {
-                    AutoReplyService.barrer();
-                }
             }
         });
         st.addView(sw);
-        boolean perm = listenerEnabled();
-        if (perm) {
-            st.addView(text("\u2705 Acceso a notificaciones concedido" + (AutoReplyService.connected ? " · servicio conectado" : " · esperando conexión"), 13, C_OK, false));
-        } else {
-            st.addView(text("\u26A0 Falta el acceso a notificaciones. Sin él no puedo ver ni contestar mensajes.", 13, C_WARN, false));
-        }
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.addView(button(perm ? "Ajustes de acceso" : "Dar permiso", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-                } catch (Exception e) {
-                    Toast.makeText(AutoReplyActivity.this, "No pude abrir los ajustes", Toast.LENGTH_SHORT).show();
-                }
-            }
-        }));
-        row.addView(button("Ahorro de batería", new View.OnClickListener() {
+        st.addView(button("Ahorro de batería", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 try {
@@ -509,10 +798,6 @@ public class AutoReplyActivity extends Activity {
                 }
             }
         }));
-        st.addView(row);
-        if (!perm) {
-            st.addView(text("Si Android dice \"ajuste restringido\": Ajustes > Apps > Termux > menú ⋮ > Permitir ajustes restringidos, y vuelve a intentarlo.", 12, C_SUB, false));
-        }
 
         // ---- Mensaje predeterminado
         LinearLayout md = card("Mensaje predeterminado");
@@ -554,25 +839,6 @@ public class AutoReplyActivity extends Activity {
                 render();
             }
         }));
-
-        // ---- Apps
-        LinearLayout ap = card("Apps que contesto");
-        for (int i = 0; i < AutoReplyService.APPS.length; i++) {
-            final String pkg = AutoReplyService.APPS[i][0];
-            CheckBox cb = new CheckBox(this);
-            cb.setText(AutoReplyService.APPS[i][1]);
-            cb.setTextColor(C_TEXT);
-            cb.setChecked(c.apps.contains(pkg));
-            cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-                @Override
-                public void onCheckedChanged(CompoundButton v, boolean on) {
-                    if (on) c.apps.add(pkg);
-                    else c.apps.remove(pkg);
-                    AutoReplyService.save(c);
-                }
-            });
-            ap.addView(cb);
-        }
 
         // ---- Horario
         LinearLayout hr = card("Horario");
@@ -653,56 +919,8 @@ public class AutoReplyActivity extends Activity {
         }
         hr.addView(dr);
 
-        // ---- Barrido de pendientes
-        LinearLayout swp = card("Barrido de pendientes");
-        final int pendCount = AutoReplyService.contarPendientes();
-        String pendTxt = !AutoReplyService.connected
-                ? "Servicio desconectado (no puedo contar pendientes aún)"
-                : (pendCount == 0
-                    ? "✅ Sin notificaciones pendientes"
-                    : "📬 Pendientes sin responder: " + pendCount);
-        swp.addView(text(pendTxt, 13, pendCount > 0 ? C_WARN : C_OK, true));
-        Switch swSweep = new Switch(this);
-        swSweep.setText("Barrido automático");
-        swSweep.setTextColor(C_TEXT);
-        swSweep.setChecked(c.sweepEnabled);
-        swSweep.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton v, boolean on) {
-                c.sweepEnabled = on;
-                AutoReplyService.save(c);
-                AutoReplyService.rescheduleSweep();
-            }
-        });
-        swp.addView(swSweep);
-        swp.addView(text("Intervalo de barrido automático (segundos, mínimo 15)", 12, C_SUB, false));
-        swp.addView(edit(String.valueOf(c.sweepIntervalSec), "60", false, InputType.TYPE_CLASS_NUMBER, new Setter() {
-            @Override
-            public void set(String v) {
-                int s = toInt(v, 60);
-                c.sweepIntervalSec = s < 15 ? 15 : s;
-                AutoReplyService.rescheduleSweep();
-            }
-        }));
-        LinearLayout swpRow = new LinearLayout(this);
-        swpRow.setOrientation(LinearLayout.HORIZONTAL);
-        swpRow.addView(button("🔄 Barrer pendientes ahora", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String msg = AutoReplyService.barrer();
-                Toast.makeText(AutoReplyActivity.this, msg, Toast.LENGTH_LONG).show();
-                box.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        render();
-                    }
-                }, 1500);
-            }
-        }));
-        swp.addView(swpRow);
-
-        // ---- Opciones
-        LinearLayout op = card("Opciones");
+        // ---- Opciones anti-spam
+        LinearLayout op = card("Opciones anti-spam");
         CheckBox cg = new CheckBox(this);
         cg.setText("Ignorar grupos");
         cg.setTextColor(C_TEXT);
@@ -757,7 +975,7 @@ public class AutoReplyActivity extends Activity {
             }
         });
         ct.addView(cr);
-        ct.addView(text("Un nombre por línea, tal como sale en la notificación.", 12, C_SUB, false));
+        ct.addView(text("Un nombre o número por línea.", 12, C_SUB, false));
         StringBuilder cs = new StringBuilder();
         for (String s : c.contacts) cs.append(s).append("\n");
         ct.addView(edit(cs.toString().trim(), "Mamá\nJuan Pérez", true, 0, new Setter() {
@@ -827,7 +1045,7 @@ public class AutoReplyActivity extends Activity {
         }));
         lg.addView(lr);
         lg.addView(text("Archivo de configuración: ~/.termux-dev/autoresponder.json", 11, C_SUB, false));
-    
+
         injectProCards();
     }
 
@@ -896,46 +1114,5 @@ public class AutoReplyActivity extends Activity {
                     }
                 })
                 .show();
-    }
-
-    private void runTgCtl(final String cmd) {
-        new Thread(new Runnable() {
-            @Override public void run() {
-                String msg;
-                try {
-                    ProcessBuilder pb = new ProcessBuilder(
-                        "/data/data/com.termux/files/usr/bin/bash",
-                        "/data/data/com.termux/files/home/.local/bin/tg-userbot-ctl",
-                        cmd
-                    );
-                    java.util.Map<String, String> env = pb.environment();
-                    env.put("HOME", "/data/data/com.termux/files/home");
-                    env.put("PREFIX", "/data/data/com.termux/files/usr");
-                    env.put("PATH", "/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin");
-                    env.put("LD_LIBRARY_PATH", "/data/data/com.termux/files/usr/lib");
-                    pb.redirectErrorStream(true);
-                    Process p = pb.start();
-                    java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream(), "UTF-8"));
-                    StringBuilder sb = new StringBuilder();
-                    String ln;
-                    while ((ln = br.readLine()) != null) {
-                        if (sb.length() > 0) sb.append(" ");
-                        sb.append(ln.trim());
-                    }
-                    br.close();
-                    p.waitFor();
-                    msg = sb.length() > 0 ? sb.toString() : ("Listo: " + cmd);
-                } catch (Exception e) {
-                    msg = "Error Userbot: " + e.getMessage();
-                }
-                final String outMsg = msg;
-                runOnUiThread(new Runnable() {
-                    @Override public void run() {
-                        Toast.makeText(AutoReplyActivity.this, outMsg, Toast.LENGTH_SHORT).show();
-                        render();
-                    }
-                });
-            }
-        }).start();
     }
 }
