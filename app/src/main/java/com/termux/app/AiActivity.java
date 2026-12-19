@@ -2788,7 +2788,7 @@ public class AiActivity extends Activity {
                 "Conceder permisos del teléfono",
                 "Permiso para cambiar el brillo",
                 "Borrar la conversación",
-                "Imagen IA: " + imgProvider(p) + " (" + imgModel(p) + ")", "TV / Chromecast: " + tvTarget(p)
+                "Imagen IA: " + imgProvider(p) + " (" + imgModel(p) + ")", "TV / Chromecast: " + tvTarget(p), "Clave respaldo OpenRouter (fallback): " + (p.getProperty("fallback_clave", "").trim().length() == 0 ? "(vacía)" : "guardada")
         };
         builder().setTitle("Ajustes de la IA")
                 .setItems(opts, new DialogInterface.OnClickListener() {
@@ -3092,7 +3092,7 @@ public class AiActivity extends Activity {
             HIST.clear();
             chatBox.removeAllViews();
             appendLog("Conversación borrada.");
-        } else if (which == 12) { showTvSettings(); } else if (which == 11) {
+        } else if (which == 13) { promptText("Clave respaldo OpenRouter (fallback)", "", true, new TextCb() { @Override public void done(String s) { confSet("fallback_clave", s); refreshStatus(); } }); } else if (which == 12) { showTvSettings(); } else if (which == 11) {
             showImageSettings();
         }
     }
@@ -3331,7 +3331,7 @@ public class AiActivity extends Activity {
             }
             String reply;
             try {
-                reply = callModel(prov, model, p, cap);
+                reply = callModelWithFallback(prov, model, p, cap);
             } catch (Exception e) {
                 appendLog("No pude hablar con la IA: " + e.getMessage());
                 return;
@@ -3826,7 +3826,8 @@ public class AiActivity extends Activity {
             return null;
         }
     }
-
+    private String callModelWithFallback(String prov, String model, Properties p, boolean withShot) throws Exception { try { return callModel(prov, model, p, withShot); } catch (Exception primaryErr) { String fk = p.getProperty("fallback_clave", "").trim(); if (fk.length() == 0) fk = p.getProperty("openrouter_key", "").trim(); if (fk.length() == 0) { try { File f = new File(devDir(), "openrouter.key"); if (f.exists() && f.length() > 0 && f.length() < 4096) { FileInputStream in = new FileInputStream(f); ByteArrayOutputStream bo = new ByteArrayOutputStream(); byte[] buf = new byte[1024]; int n; while ((n = in.read(buf)) > 0) bo.write(buf, 0, n); in.close(); fk = new String(bo.toByteArray(), "UTF-8").trim(); } } catch (Exception ignore) {} } if (!"openrouter".equals(prov) && fk.length() > 0) { try { Properties alt = new Properties(); alt.putAll(p); alt.setProperty("proveedor", "openrouter"); alt.setProperty("clave", fk); alt.setProperty("url", "https://openrouter.ai/api/v1"); alt.setProperty("modelo", "openrouter/free"); return callModel("openrouter", "openrouter/free", alt, false); } catch (Exception fallbackErr) { throw primaryErr; } } throw primaryErr; } }
+    
     private String callModel(String prov, String model, Properties p, boolean withShot) throws Exception {
         String key = p.getProperty("clave", "").trim();
         String shot = withShot ? loadShot() : null;
