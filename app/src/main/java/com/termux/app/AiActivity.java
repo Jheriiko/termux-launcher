@@ -68,7 +68,7 @@ public class AiActivity extends Activity {
     private android.speech.tts.TextToSpeech arTts;
     private android.media.MediaPlayer activeHotPlayer = null;
     private android.media.MediaPlayer activeAudioPlayer = null;
-    private String activeAudioPath = null;
+    private String activeAudioPath = null; private String lastMediaPath = null;
     private volatile boolean isJarvisSpeaking = false;
     private volatile long lastSpeechEndMs = 0L;
     private boolean arTtsReady = false;
@@ -2023,7 +2023,7 @@ public class AiActivity extends Activity {
                 titleTv.setMaxWidth((int) (sw * 0.78f));
                 titleTv.setTextColor(fg);
                 titleTv.setTextSize(chatSize());
-                titleTv.setText("🎵 " + (isUrl ? (caption.length() > 0 ? caption : "Audio en streaming") : mediaFile.getName()));
+                lastMediaPath = mediaPath; titleTv.setText("🎵 " + (isUrl ? (caption.length() > 0 ? caption : "Audio en streaming") : mediaFile.getName()));
                 box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -2088,7 +2088,7 @@ public class AiActivity extends Activity {
                     }
                 });
                 row.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                row.addView(btnStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                final android.widget.Button btnTv = new android.widget.Button(this); btnTv.setAllCaps(false); btnTv.setTextSize(12f); btnTv.setText("📺 TV"); btnTv.setOnClickListener(new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) { try { if (activeAudioPlayer != null) { activeAudioPlayer.stop(); activeAudioPlayer.release(); activeAudioPlayer = null; activeAudioPath = null; } } catch (Exception ignored) {} btnPlay.setText("▶ Reproducir"); runCatt("cast", mediaPath); } }); row.addView(btnStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)); row.addView(btnTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 if (hora != null && kind != 2 && kind != 3) {
                     TextView htv = new TextView(this);
@@ -2115,7 +2115,7 @@ public class AiActivity extends Activity {
                 titleTv.setMaxWidth((int) (sw * 0.78f));
                 titleTv.setTextColor(fg);
                 titleTv.setTextSize(chatSize());
-                titleTv.setText("🎬 " + (isUrl ? (caption.length() > 0 ? caption : "Video en streaming") : mediaFile.getName()));
+                lastMediaPath = mediaPath; titleTv.setText("🎬 " + (isUrl ? (caption.length() > 0 ? caption : "Video en streaming") : mediaFile.getName()));
                 box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 final android.widget.VideoView vv = new android.widget.VideoView(this);
                 if (isUrl) { vv.setVideoURI(android.net.Uri.parse(mediaPath)); } else { vv.setVideoPath(mediaPath); }
@@ -2157,7 +2157,7 @@ public class AiActivity extends Activity {
                 });
                 row.addView(btnPlay, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 row.addView(btnPause, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                row.addView(btnStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                final android.widget.Button btnTv = new android.widget.Button(this); btnTv.setAllCaps(false); btnTv.setTextSize(12f); btnTv.setText("📺 TV"); btnTv.setOnClickListener(new android.view.View.OnClickListener() { @Override public void onClick(android.view.View v) { try { if (vv.canPause()) vv.pause(); } catch (Exception ignored) {} runCatt("cast", mediaPath); } }); row.addView(btnStop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)); row.addView(btnTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 if (hora != null && kind != 2 && kind != 3) {
                     TextView htv = new TextView(this);
@@ -2788,7 +2788,7 @@ public class AiActivity extends Activity {
                 "Conceder permisos del teléfono",
                 "Permiso para cambiar el brillo",
                 "Borrar la conversación",
-                "Imagen IA: " + imgProvider(p) + " (" + imgModel(p) + ")"
+                "Imagen IA: " + imgProvider(p) + " (" + imgModel(p) + ")", "TV / Chromecast: " + tvTarget(p)
         };
         builder().setTitle("Ajustes de la IA")
                 .setItems(opts, new DialogInterface.OnClickListener() {
@@ -2850,7 +2850,9 @@ public class AiActivity extends Activity {
         return "";
     }
 
-    private void showImageSettings() {
+    private String tvTarget(Properties p) { String t = (p == null ? "" : p.getProperty("tv_target", "")).trim(); return t.length() == 0 ? "192.168.1.5" : t; } private void showTvSettings() { final Properties p = conf(); final String[] opts = new String[]{ "IP o nombre del TV: " + tvTarget(p), "Buscar TV en la red (catt scan)", "Detener TV ahora" }; builder().setTitle("TV / Chromecast").setItems(opts, new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface d, int which) { if (which == 0) { promptText("IP o nombre del TV", tvTarget(conf()), false, new TextCb() { @Override public void done(String s) { confSet("tv_target", s); } }); } else if (which == 1) { new Thread(new Runnable() { @Override public void run() { try { ProcessBuilder pb = new ProcessBuilder("/data/data/com.termux/files/usr/bin/catt", "scan"); pb.redirectErrorStream(true); Process pr = pb.start(); java.io.BufferedReader br = new java.io.BufferedReader(new InputStreamReader(pr.getInputStream())); final StringBuilder sb = new StringBuilder(); String line; while ((line = br.readLine()) != null) { if (sb.length() > 0) sb.append("
+"); sb.append(line); } pr.waitFor(); final String out = sb.toString().trim(); runOnUiThread(new Runnable() { @Override public void run() { appendLog("TV: " + (out.length() > 0 ? out : "(sin dispositivos encontrados)")); } }); } catch (final Throwable t) { final String err = t.getMessage() != null ? t.getMessage() : String.valueOf(t); runOnUiThread(new Runnable() { @Override public void run() { appendLog("TV: error en catt scan: " + err); } }); } } }).start(); } else if (which == 2) { runCatt("stop"); } } }).setPositiveButton("Cerrar", null).show(); } private void runCatt(final String... args) { new Thread(new Runnable() { @Override public void run() { try { List<String> cmd = new ArrayList<String>(); cmd.add("/data/data/com.termux/files/usr/bin/catt"); cmd.add("-d"); cmd.add(tvTarget(conf())); if (args != null) { for (String a : args) cmd.add(a); } ProcessBuilder pb = new ProcessBuilder(cmd); pb.redirectErrorStream(true); Process pr = pb.start(); java.io.BufferedReader br = new java.io.BufferedReader(new InputStreamReader(pr.getInputStream())); final StringBuilder sb = new StringBuilder(); String line; while ((line = br.readLine()) != null) { if (sb.length() > 0) sb.append("
+"); sb.append(line); } final int rc = pr.waitFor(); final String out = sb.toString().trim(); runOnUiThread(new Runnable() { @Override public void run() { appendLog("TV: " + (out.length() > 0 ? out : ("OK (código " + rc + ")"))); } }); } catch (final Throwable t) { final String err = t.getMessage() != null ? t.getMessage() : String.valueOf(t); runOnUiThread(new Runnable() { @Override public void run() { appendLog("TV: error: " + err); } }); } } }).start(); } private boolean handleTvCommand(String task) { String l = (task == null ? "" : task).toLowerCase(Locale.ROOT); String[] castKws = new String[]{ "envía al televisor", "envia al televisor", "enviar al tv", "manda al tv", "mandar al tv", "ponla en el tv", "ponlo en el tv", "pon en el tv", "envía al tv", "envia al tv" }; for (String kw : castKws) { if (l.contains(kw)) { if (lastMediaPath != null) { runCatt("cast", lastMediaPath); } else { appendLog("Primero busca o reproduce un video/audio."); } return true; } } if (l.contains("pausa el tv") || l.contains("pausar tv") || l.contains("pausa la tv")) { runCatt("pause"); return true; } if (l.contains("sigue el tv") || l.contains("reanuda el tv") || l.contains("continua el tv") || l.contains("continúa el tv")) { runCatt("play"); return true; } if (l.contains("detén el tv") || l.contains("deten el tv") || l.contains("para el tv") || l.contains("stop tv") || l.contains("detener tv")) { runCatt("stop"); return true; } if (l.contains("volumen tv") || l.contains("volumen del tv")) { java.util.regex.Matcher m = Pattern.compile("\b(\d{1,3})\b").matcher(l); if (m.find()) { try { int v = Integer.parseInt(m.group(1)); runCatt("volume", String.valueOf(Math.max(0, Math.min(100, v)))); } catch (Exception ignored) {} } return true; } return false; } private void showImageSettings() {
         final Properties p = conf();
         String prov = imgProvider(p);
         String acc = imgConfFallback(p, "img_account_id", "CF_ACCOUNT_ID");
@@ -3092,7 +3094,7 @@ public class AiActivity extends Activity {
             HIST.clear();
             chatBox.removeAllViews();
             appendLog("Conversación borrada.");
-        } else if (which == 11) {
+        } else if (which == 12) { showTvSettings(); } else if (which == 11) {
             showImageSettings();
         }
     }
@@ -3233,7 +3235,7 @@ public class AiActivity extends Activity {
                     }
                 }).start();
                 return;
-            } final String[] mediaCmd = extractMediaCommand(task); if (mediaCmd != null) { boolean isVid = "video".equals(mediaCmd[0]); String path = findLocalMedia(mediaCmd[1], isVid); appendLog("Tú: " + trimmed); if (path != null) { synchronized (MSGS) { MSGS.add(new String[]{"Asistente: [[" + (isVid ? "VIDEO:" : "AUDIO:") + path + "]]", new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date())}); while (MSGS.size() > 300) MSGS.remove(0); } renderChat(); scrollDown(); } else { appendLog("No encontré archivos de " + (isVid ? "video" : "audio") + " en Music/Download/Movies."); } return; } final String movieQ = extractMovieQuery(task); if (movieQ != null) { appendLog("Tú: " + trimmed); appendLog("Buscando película completa (>=45 min, sin tráilers)..."); searchAndStreamFullMovie(movieQ); return; }
+            } final String[] mediaCmd = extractMediaCommand(task); if (mediaCmd != null) { boolean isVid = "video".equals(mediaCmd[0]); String path = findLocalMedia(mediaCmd[1], isVid); appendLog("Tú: " + trimmed); if (path != null) { synchronized (MSGS) { MSGS.add(new String[]{"Asistente: [[" + (isVid ? "VIDEO:" : "AUDIO:") + path + "]]", new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date())}); while (MSGS.size() > 300) MSGS.remove(0); } renderChat(); scrollDown(); } else { appendLog("No encontré archivos de " + (isVid ? "video" : "audio") + " en Music/Download/Movies."); } return; } final String movieQ = extractMovieQuery(task); if (movieQ != null) { appendLog("Tú: " + trimmed); appendLog("Buscando película completa (>=45 min, sin tráilers)..."); searchAndStreamFullMovie(movieQ); return; } if (handleTvCommand(trimmed)) { appendLog("Tú: " + trimmed); return; }
         }
         if (running) {
             QUEUE.add(task);
